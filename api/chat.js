@@ -115,78 +115,86 @@ function _rsBuscaLocal(pergunta, indices, nidAtual) {
   };
   const stopwords = ['para','como','qual','esse','essa','isso','pelo','pela',
     'sobre','mais','pode','seria','entre','fale','fundo','natureza',
-    'edicao','edição','radar','siope'];
+    'edicao','radar','siope'];
   const palavras = norm(pergunta).split(' ')
     .filter(function(p) { return p.length >= 4 && stopwords.indexOf(p) === -1; });
   if (palavras.length === 0) return null;
-  let melhorMatch = null;
-  let melhorScore = 0;
-  for (let i = 0; i < indices.length; i++) {
-    const idx = indices[i];
-    if (idx.newsletter_id === nidAtual) continue;
-    const textoBusca = [
-      idx.titulo || '',
+
+  // Título vale 2 pontos; keywords/temas/municípios/resumo valem 1
+  const pontuar = function(idx) {
+    const titulo = norm(idx.titulo);
+    const resto = norm([
       idx.keywords || '',
       (idx.temas || []).join(' '),
       (idx.municipios_citados || []).join(' '),
       idx.resumo_curto || ''
-    ].join(' ').toLowerCase();
-    let score = 0;
+    ].join(' '));
+    let s = 0;
     for (let j = 0; j < palavras.length; j++) {
-      if (textoBusca.indexOf(palavras[j]) !== -1) score++;
+      if (titulo.indexOf(palavras[j]) !== -1) s += 2;
+      else if (resto.indexOf(palavras[j]) !== -1) s += 1;
     }
-    const threshold = Math.max(2, Math.ceil(palavras.length * 0.5));
-    if (score >= threshold && score > melhorScore) {
-      melhorScore = score;
-      melhorMatch = idx;
-    }
+    return s;
+  };
+
+  let scoreAtual = 0;
+  const candidatos = [];
+  for (let i = 0; i < indices.length; i++) {
+    const s = pontuar(indices[i]);
+    if (indices[i].newsletter_id === nidAtual) scoreAtual = s;
+    else candidatos.push({ idx: indices[i], s: s });
   }
-  return melhorScore >= 2 ? melhorMatch : null;
+  candidatos.sort(function(a, b) { return b.s - a.s; });
+
+  const melhor = candidatos[0];
+  const segundo = candidatos[1];
+  if (!melhor) return null;
+
+  const minimo = Math.max(2, palavras.length);
+  if (melhor.s < minimo) return null;                          // pouca evidência
+  if (melhor.s <= scoreAtual) return null;                     // a edição atual responde igual ou melhor
+  if (segundo && melhor.s - segundo.s < 2) return null;        // ambíguo → deixa o Gemini decidir
+  return melhor.idx;
 }
 
 async function _rsRoteadorGemini(pergunta, indices, nidAtual) {
-  const listaEdicoes = indices
-    .filter(function(idx) { return idx.newsletter_id !== nidAtual; })
-    .map(function(idx) {
-      return '- Edição ' + idx.numero + ': ' + idx.titulo
-        + '. Temas: ' + ((idx.temas || []).join(', ') || 'N/A');
-    })
-    .join('\n');
+  const outras = indices.filter(function(i) { return i.newsletter_id !== nidAtual; });
+  if (!outras.length) return { categoria: 'ATUAL', confianca: 0.5 };
 
-  if (!listaEdicoes) return { categoria: 'ATUAL', confianca: 0.5 };
-
-  const edicaoAtual = indices.find(function(i) { return i.newsletter_id === nidAtual; });
-  const numAtual = edicaoAtual ? edicaoAtual.numero : '?';
+  const atual = indices.find(function(i) { return i.newsletter_id === nidAtual; });
+  const linha = function(i) {
+    return '- id=' + i.newsletter_id + ' | Edição ' + i.numero + ': ' + i.titulo
+      + '. Temas: ' + ((i.temas || []).join(', ') || 'N/A');
+  };
 
   const promptRoteador = [
-    'Você é um roteador inteligente para o Radar SIOPE. Classifique a pergunta do usuário em UMA das categorias:',
+    'Você é um roteador do Radar SIOPE. Decida onde a pergunta do usuário é melhor respondida.',
     '',
-    'EDIÇÕES DISPONÍVEIS:',
-    listaEdicoes,
+    'EDIÇÃO ATUAL (onde o usuário está):',
+    atual ? linha(atual) : '(não indexada)',
     '',
-    'EDIÇÃO ATUAL (onde o usuário está): ' + numAtual,
+    'OUTRAS EDIÇÕES:',
+    outras.map(linha).join('\n'),
     '',
     'PERGUNTA: "' + pergunta + '"',
     '',
     'Responda APENAS em JSON válido:',
-    '{ "categoria": "ATUAL|EDICAO_X|FORA", "edicao_numero": "XXX ou null", "confianca": 0.0-1.0, "tema": "tema detectado" }',
+    '{ "categoria": "ATUAL|EDICAO_X|FORA", "edicao_id": "id exato da lista ou null", "confianca": 0.0-1.0 }',
     '',
     'Regras:',
-    '- ATUAL = a pergunta claramente se refere à edição atual',
-    '- EDICAO_X = a pergunta se refere a uma edição específica (use o número exato da lista)',
-    '- FORA = pergunta genérica, fora do escopo das edições',
-    '',
-    'IMPORTANTE: Se a pergunta mencionar termos como "FUNDEB", "SIOPE", "MDE", "Salário-Educação",',
-    'verifique se esses temas estão na edição atual ou em outra edição da lista.',
-    'Se o tema NÃO estiver na edição atual mas estiver em outra edição, classifique como EDICAO_X.',
-    'Se o tema estiver na edição atual, classifique como ATUAL.'
+    '- ATUAL: o assunto da pergunta é o tema central da edição atual.',
+    '- EDICAO_X: o assunto da pergunta (inclusive perguntas conceituais como "o que é X") é o tema central de OUTRA edição e não da atual. Devolva o id dessa edição.',
+    '- FORA: pergunta sem relação com as edições (ex.: assuntos gerais, off-topic).',
+    '- Se mais de uma outra edição tratar do assunto, escolha a que o trata de forma mais central/introdutória.'
   ].join('\n');
 
   try {
     const resposta = await chamarGemini(promptRoteador, [], pergunta, 1);
     const jsonMatch = resposta.match(/\{[\s\S]*\}/);
     if (!jsonMatch) return { categoria: 'ATUAL', confianca: 0.5 };
-    return JSON.parse(jsonMatch[0]);
+    const r = JSON.parse(jsonMatch[0]);
+    r._edicao = outras.find(function(i) { return i.newsletter_id === r.edicao_id; }) || null;
+    return r;
   } catch (e) {
     console.warn('[chat] Roteador Gemini falhou:', e.message);
     return { categoria: 'ATUAL', confianca: 0.5 };
@@ -429,16 +437,15 @@ export default async function handler(req, res) {
       };
       console.log(`[chat] ✅ Roteador local: Edição ${matchLocal.numero} (confiança: 0.9)`);
     } else {
-      const roteadorRes = await _rsRoteadorGemini(pergunta, indices, nid);
-      roteamento = {
-        ...roteadorRes,
-        _edicao: indices.find(i => String(i.numero) === String(roteadorRes.edicao_numero)),
-      };
-      console.log(`[chat] 🔀 Roteador Gemini: ${roteamento.categoria} (confiança: ${roteamento.confianca})`);
+      roteamento = await _rsRoteadorGemini(pergunta, indices, nid);
+      console.log(`[chat] 🔀 Roteador Gemini: ${roteamento.categoria} (confiança: ${roteamento.confianca}, edição: ${roteamento._edicao?.numero || 'n/d'}, índices: ${indices.length})`);
+      if (roteamento.categoria === 'EDICAO_X' && !roteamento._edicao) {
+        console.warn('[chat] Roteador indicou EDICAO_X mas o id não foi encontrado:', roteamento.edicao_id);
+      }
     }
 
-    // 2. Se for de outra edição, prepara resposta de redirecionamento
-    if (roteamento.categoria === 'EDICAO_X' && roteamento._edicao) {
+      // 2. Se for de outra edição, prepara resposta de redirecionamento
+    if (roteamento.categoria === 'EDICAO_X' && roteamento._edicao && roteamento.confianca >= 0.6) {
       const edSugerida = roteamento._edicao;
       
       return res.status(200).json({
