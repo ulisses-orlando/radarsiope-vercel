@@ -152,11 +152,14 @@ async function _rsRoteadorGemini(pergunta, indices, nidAtual) {
         + '. Temas: ' + ((idx.temas || []).join(', ') || 'N/A');
     })
     .join('\n');
+
   if (!listaEdicoes) return { categoria: 'ATUAL', confianca: 0.5 };
+
   const edicaoAtual = indices.find(function(i) { return i.newsletter_id === nidAtual; });
   const numAtual = edicaoAtual ? edicaoAtual.numero : '?';
+
   const promptRoteador = [
-    'Você é um roteador. Classifique a pergunta do usuário em UMA das categorias:',
+    'Você é um roteador inteligente para o Radar SIOPE. Classifique a pergunta do usuário em UMA das categorias:',
     '',
     'EDIÇÕES DISPONÍVEIS:',
     listaEdicoes,
@@ -166,13 +169,19 @@ async function _rsRoteadorGemini(pergunta, indices, nidAtual) {
     'PERGUNTA: "' + pergunta + '"',
     '',
     'Responda APENAS em JSON válido:',
-    '{"categoria": "ATUAL|EDICAO_X|FORA", "edicao_numero": "XXX ou null", "confianca": 0.0-1.0}',
+    '{ "categoria": "ATUAL|EDICAO_X|FORA", "edicao_numero": "XXX ou null", "confianca": 0.0-1.0, "tema": "tema detectado" }',
     '',
     'Regras:',
     '- ATUAL = a pergunta claramente se refere à edição atual',
     '- EDICAO_X = a pergunta se refere a uma edição específica (use o número exato da lista)',
-    '- FORA = pergunta genérica, fora do escopo das edições'
+    '- FORA = pergunta genérica, fora do escopo das edições',
+    '',
+    'IMPORTANTE: Se a pergunta mencionar termos como "FUNDEB", "SIOPE", "MDE", "Salário-Educação",',
+    'verifique se esses temas estão na edição atual ou em outra edição da lista.',
+    'Se o tema NÃO estiver na edição atual mas estiver em outra edição, classifique como EDICAO_X.',
+    'Se o tema estiver na edição atual, classifique como ATUAL.'
   ].join('\n');
+
   try {
     const resposta = await chamarGemini(promptRoteador, [], pergunta, 1);
     const jsonMatch = resposta.match(/\{[\s\S]*\}/);
