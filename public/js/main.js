@@ -2313,6 +2313,8 @@ style="flex:1;padding:6px 12px;background:#059669;color:#fff;border:none;border-
     // ── Sincroniza índice no Supabase (para o roteador do chat) ──────────
     try {
       indiceBusca.newsletter_id = newsletterIdFinal;
+      indiceBusca.enviada = isEdit ? !!data.enviada : false;
+      indiceBusca.data_publicacao = payload.data_publicacao?.toDate?.()?.toISOString() || null;
       await window.supabase
         .from('chat_edicoes_indices')
         .upsert(indiceBusca, { onConflict: 'newsletter_id' });
@@ -2399,6 +2401,12 @@ style="flex:1;padding:6px 12px;background:#059669;color:#fff;border:none;border-
         enviada_email: true,
         data_envio_email: firebase.firestore.Timestamp.now()
       });
+      try {
+        await window.supabase
+          .from('chat_edicoes_indices')
+          .update({ enviada: true, atualizado_em: new Date().toISOString() })
+          .eq('newsletter_id', docId);
+      } catch (e) { console.warn('[chat] sync enviada e-mail:', e.message); }
       await _registrarAlteracaoStatus(docId, 'Marcada como Enviada (e-mail)', motivo);
       mostrarMensagem('📧 Edição marcada como enviada por e-mail.');
       data.enviada = true;
