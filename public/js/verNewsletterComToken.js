@@ -422,7 +422,7 @@ async function montarBlocos(newsletter, dados, segmento) {
 // Regras:
 //   - formato === 'extra' (ou ausente/null): sempre liberada
 //   - formato === 'regular': liberada 1 por semana a partir de data_ativacao
-//   - Leads: apenas numero === '001' + extras
+//   - Leads: apenas a edição vitrine (vitrine_leads === true) + extras
 
 function _edicaoLiberadaParaAssinante(edicao, dataAtivacao) {
   if (!dataAtivacao) return true; // sem data de ativação: libera tudo (segurança)
@@ -443,11 +443,11 @@ function _edicaoLiberadaParaAssinante(edicao, dataAtivacao) {
 
 function _edicaoLiberadaParaLead(edicao) {
   if (edicao.formato === 'extra') return true;
-  return String(edicao.numero) === '001';
+  return edicao.vitrine_leads === true;
 }
 
 // Estado de liberação de uma edição sugerida pelo chat.
-// Assinante: drip semanal (mesma regra da trilha). Lead: vitrine (001 + extras).
+// Assinante: drip semanal (mesma regra da trilha). Lead: vitrine + extras.
 function _rsEstadoLiberacaoSugerida(edicaoSugerida) {
   if (window._radarUser?.segmento !== 'assinante') {
     return { liberada: _edicaoLiberadaParaLead(edicaoSugerida), dataLiberacao: null, lead: true };
@@ -3389,13 +3389,34 @@ async function abrirTipo(tipoId, tipoNome, tipoIcone) {
   let edicoes = _drawer.edicoesCache[tipoId];
   if (!edicoes) {
     try {
-      const snap = await db.collection('newsletters')
-        .where('tipo', '==', tipoId)
-        .where('enviada', '==', true)
-        .orderBy('data_publicacao', 'desc')
-        .limit(8)
-        .get();
-      edicoes = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      if (isAssinante) {
+        // Assinante: todas as edições publicadas do tipo (o drip é aplicado adiante, em memória)
+        const snap = await db.collection('newsletters')
+          .where('tipo', '==', tipoId)
+          .where('enviada', '==', true)
+          .orderBy('data_publicacao', 'desc')
+          .get();
+        edicoes = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      } else {
+        // Lead: só a vitrine + extras do tipo (consultas só com igualdade)
+        const [snapVitrine, snapExtras] = await Promise.all([
+          db.collection('newsletters')
+            .where('tipo', '==', tipoId)
+            .where('enviada', '==', true)
+            .where('vitrine_leads', '==', true)
+            .limit(1)
+            .get(),
+          db.collection('newsletters')
+            .where('tipo', '==', tipoId)
+            .where('enviada', '==', true)
+            .where('formato', '==', 'extra')
+            .get(),
+        ]);
+        const mapa = {};
+        [...snapVitrine.docs, ...snapExtras.docs].forEach(d => { mapa[d.id] = { id: d.id, ...d.data() }; });
+        const _ms = x => x?.data_publicacao?.toMillis?.() || 0;
+        edicoes = Object.values(mapa).sort((a, b) => _ms(b) - _ms(a));
+      }
       _drawer.edicoesCache[tipoId] = edicoes;
     } catch (e) {
       body.innerHTML = `${upSellBanner}
@@ -3442,7 +3463,7 @@ async function abrirTipo(tipoId, tipoNome, tipoIcone) {
       return true; // 'todas'
     });
   } else {
-    // Leads: numero 001 + extras com envio vigente
+    // Leads: edição vitrine + extras com envio vigente
     edicoesVisiveis = edicoes.filter(ed => {
       if (!_edicaoLiberadaParaLead(ed)) return false;
       const envio = enviosLead[ed.id];
@@ -3492,10 +3513,8 @@ async function abrirTipo(tipoId, tipoNome, tipoIcone) {
     : `<div class="rs-drawer-edicoes-lista">${listaHTML}</div>`;
 
   // Rodapé condicional por segmento
-  const rodape = isAssinante
-    ? `<div class="rs-drawer-rodape" style="color:var(--rs-muted);font-size:12px">
-        Para edições mais antigas, acesse <strong style="color:var(--azul)">"Minha Área"</strong> no menu.
-      </div>`
+    const rodape = isAssinante
+    ? ''
     : `<div class="rs-drawer-rodape">
         <a href="/assinatura.html" style="color:var(--azul);font-size:12px;font-weight:600">
           📬 Assine para receber todas as edições →
