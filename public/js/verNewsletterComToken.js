@@ -5009,26 +5009,6 @@ async function iniciarChatFAB(newsletter, uid, acesso) {
           wrap.appendChild(btnRow);
           btnRow.scrollIntoView({ behavior: 'smooth', block: 'end' });
         }
-      }      // ── Botão de redirecionamento quando o roteador aponta outra edição ──
-      
-      if (data.edicao_sugerida) {
-        const wrap = document.getElementById('rs-chat-messages');
-        if (wrap) {
-          const btnRow = document.createElement('div');
-          btnRow.className = 'rs-chat-msg-row assistant';
-          const edJson = JSON.stringify(data.edicao_sugerida).replace(/"/g, '&quot;');
-          btnRow.innerHTML = `
-            <div class="rs-chat-avatar-mini">✦</div>
-            <button onclick="window._rsNavegarParaEdicaoSugerida(${edJson})"
-                    style="background:var(--azul,#0A3D62);color:#fff;border:none;
-                          padding:10px 16px;border-radius:12px;font-size:13px;
-                          font-weight:600;cursor:pointer;box-shadow:0 2px 8px rgba(10,61,98,.2)">
-              📖 Ir para Edição ${data.edicao_sugerida.numero} →
-            </button>
-          `;
-          wrap.appendChild(btnRow);
-          btnRow.scrollIntoView({ behavior: 'smooth', block: 'end' });
-        }
       }
 
       if (typeof data.perguntas_restantes === 'number') {
