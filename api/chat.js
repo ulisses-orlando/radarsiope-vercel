@@ -107,6 +107,25 @@ async function _buscarIndicesEdicoes() {
   }
 }
 
+// ── Edição vitrine dos leads (newsletter_vitrine_app, id = 1) ──────────────
+async function _buscarVitrineId() {
+  const sbUrl = process.env.VITE_SUPABASE_URL;
+  const sbKey = process.env.VITE_SUPABASE_SERVICE_KEY;
+  if (!sbUrl || !sbKey) return null;
+  try {
+    const res = await fetch(
+      sbUrl + '/rest/v1/newsletter_vitrine_app?id=eq.1&select=newsletter_id&limit=1',
+      { headers: { apikey: sbKey, Authorization: 'Bearer ' + sbKey } }
+    );
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const rows = await res.json();
+    return rows?.[0]?.newsletter_id || null;
+  } catch (e) {
+    console.warn('[chat] Falha ao buscar vitrine:', e.message);
+    return null;
+  }
+}
+
 function _rsBuscaLocal(pergunta, indices, nidAtual) {
   const norm = function(s) {
     return String(s || '').toLowerCase()
@@ -447,7 +466,8 @@ export default async function handler(req, res) {
       // 2. Se for de outra edição, prepara resposta de redirecionamento
     if (roteamento.categoria === 'EDICAO_X' && roteamento._edicao && roteamento.confianca >= 0.6) {
       const edSugerida = roteamento._edicao;
-      
+      const vitrineId = segmento === 'assinante' ? null : await _buscarVitrineId();
+
       return res.status(200).json({
         resposta: `Essa pergunta é respondida na Edição ${edSugerida.numero}: ${edSugerida.titulo}.`,
         origem: 'roteador_redirecionamento',
@@ -459,6 +479,7 @@ export default async function handler(req, res) {
           titulo: edSugerida.titulo,
           formato: edSugerida.formato || 'regular',
           data_publicacao: edSugerida.data_publicacao,
+          vitrine_leads: !!vitrineId && vitrineId === edSugerida.newsletter_id,
         },
       });
     }
