@@ -449,7 +449,7 @@ export default async function handler(req, res) {
       const edSugerida = roteamento._edicao;
       
       return res.status(200).json({
-        resposta: `Essa pergunta é respondida na **Edição ${edSugerida.numero}: ${edSugerida.titulo}**.\n\nClique abaixo para acessar o conteúdo completo.`,
+        resposta: `Essa pergunta é respondida na Edição ${edSugerida.numero}: ${edSugerida.titulo}.\n\nClique abaixo para acessar o conteúdo completo.`,
         origem: 'roteador_redirecionamento',
         cache: false,
         perguntas_restantes: perguntasRestantes,
@@ -467,7 +467,7 @@ export default async function handler(req, res) {
     if (roteamento.categoria === 'FORA' && roteamento.confianca > 0.7) {
       const temasAtuais = edicaoAtualIdx?.temas?.slice(0, 3).join(', ') || 'os temas desta edição';
       return res.status(200).json({
-        resposta: `Sou um especialista em financiamento da educação pública municipal, mas respondo apenas sobre os conteúdos das edições do Radar SIOPE.\n\nQue tal perguntar sobre **${temasAtuais}**?`,
+        resposta: `Sou um especialista em financiamento da educação pública municipal, mas respondo apenas sobre os conteúdos das edições do Radar SIOPE.\n\nQue tal perguntar sobre **${temasAtuais}?`,
         origem: 'roteador_fora_escopo',
         cache: false,
         perguntas_restantes: perguntasRestantes,
