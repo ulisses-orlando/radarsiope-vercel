@@ -449,7 +449,7 @@ export default async function handler(req, res) {
       const edSugerida = roteamento._edicao;
       
       return res.status(200).json({
-        resposta: `Essa pergunta é respondida na Edição ${edSugerida.numero}: ${edSugerida.titulo}.\n\nClique abaixo para acessar o conteúdo completo.`,
+        resposta: `Essa pergunta é respondida na Edição ${edSugerida.numero}: ${edSugerida.titulo}.`,
         origem: 'roteador_redirecionamento',
         cache: false,
         perguntas_restantes: perguntasRestantes,
