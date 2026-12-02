@@ -382,7 +382,7 @@ function extrairTextoDosBlocos(blocos) {
 /* ======================
    MODAL NEWSLETTERS
    ====================== */
-async function abrirModalNewsletter(docId = null, isEdit = false) {
+async function __abrirModalNewsletter(docId = null, isEdit = false) {
   const title = document.getElementById('modal-newsletter-title');
   title.innerText = isEdit ? 'Editar Newsletter' : 'Nova Newsletter';
   document.getElementById("modal-newsletter-save").style.display = "inline-block";
@@ -6169,6 +6169,6 @@ window.abrirModalCriarUsuario = abrirModalCriarUsuario;
 window.abrirModalEditarUsuario = abrirModalEditarUsuario;
 window.confirmarExclusaoUsuario = confirmarExclusaoUsuario;
 window.abrirModalPlano = abrirModalPlano;
-window.abrirModalNewsletter = abrirModalNewsletter;
+window.__abrirModalNewsletter = __abrirModalNewsletter;
 window.filtrarUsuarios = filtrarUsuarios;
 window.filtrarPlanos = filtrarPlanos;
