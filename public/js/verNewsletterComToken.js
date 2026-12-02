@@ -2529,6 +2529,7 @@ async function VerNewsletterComToken() {
     // Assinantes → Firestore (usuarios/{uid}/assinaturas/{aid}/envios/{env})
     // Leads      → Supabase  (tabela leads_envios, id = env)
     let envio;
+    let leadEnvioNid = null; // edição vinculada ao envio do lead (conferida após carregar a edição)
 
     if (assinaturaId) {
       // ── Assinante: acesso controlado por status da assinatura (modelo de sessão).
@@ -2621,6 +2622,8 @@ async function VerNewsletterComToken() {
         return;
       }
 
+      leadEnvioNid = leRow.newsletter_id || null;
+
       // Normaliza para o mesmo formato usado no restante do fluxo.
       // criado_em é a data de envio real — usada para calcular a janela de acesso pro temporário.
       envio = {
@@ -2640,6 +2643,13 @@ async function VerNewsletterComToken() {
     } else {
       newsletter = await buscarPorNumero(edicaoNum);
       if (!newsletter) { mostrarErro(`Edição "${edicaoNum}" não encontrada.`); return; }
+    }
+
+    // Lead: a edição aberta precisa ser a vinculada ao envio (impede trocar nid/edicao_numero na URL)
+    if (!assinaturaId && leadEnvioNid && newsletter.id !== leadEnvioNid) {
+      mostrarErro('Acesso negado.',
+        'Este link não dá acesso a esta edição. <a href="/assinatura.html">Assine agora</a> para ver todas as edições.');
+      return;
     }
 
     // ── Salva newsletter em variável global (para o chat) ──

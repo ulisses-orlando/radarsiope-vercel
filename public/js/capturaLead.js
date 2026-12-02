@@ -180,6 +180,21 @@ async function atualizarDadosLead(email, dadosLead) {
     if (error) throw new Error(`Erro ao atualizar dados do lead: ${error.message}`);
 }
 
+// Registra no lead que a geração do acesso trial falhou (o admin vê o motivo e filtra pelo status)
+async function _registrarFalhaTrial(email, err) {
+    try {
+        const motivo = String(err?.message || err || 'erro desconhecido').slice(0, 300);
+        await atualizarStatusLead(email, {
+            status: "Trial com falha",
+            mensagemRespondida: false,
+            mensagemRespondidaEm: null,
+            mensagemResposta: `⚠️ Falha ao gerar acesso trial: ${motivo}`,
+        });
+    } catch (e) {
+        console.error('[capturaLead] Não foi possível registrar a falha do trial:', e);
+    }
+}
+
 // Atualiza só status/campos de resposta do lead.
 async function atualizarStatusLead(email, { status, mensagemRespondida, mensagemRespondidaEm, mensagemResposta }) {
     const { error } = await window.supabase.rpc("lead_atualizar_status", {
@@ -343,6 +358,7 @@ async function processarEnvioInteresse(e) {
                     });
                 } catch (err) {
                     console.error('[capturaLead] Falha ao gerar acesso trial, mantendo primeiro_contato:', err);
+                    if (!linkAcesso) await _registrarFalhaTrial(email, err);
                 }
             } else {
                 // Lead existente: contar tentativas anteriores antes de decidir.
@@ -369,6 +385,7 @@ async function processarEnvioInteresse(e) {
                         mensagemModal = `Prontinho! Enviamos o link de acesso de demonstração para o seu e-mail. Esta foi a solicitação nº ${contagemAnterior + 1} de ${LIMITE_ACESSO_TRIAL} disponíveis.`;
                     } catch (err) {
                         console.error('[capturaLead] Falha ao gerar acesso trial, mantendo primeiro_contato:', err);
+                        if (!linkAcesso) await _registrarFalhaTrial(email, err);
                     }
                 } else {
                     // Acima do limite: não gera link, não envia e-mail. Uma única
