@@ -600,7 +600,6 @@
           console.warn('[faleConosco] data_criacao lead:', e.message); 
         }
         let query = window.supabase.from('leads_mensagens').select('*').eq('lead_id', leadId).eq('tipo', 'mensagem_admin').order('criado_em', { ascending: false }).limit(20);
-        if (dataCorte) query = query.gte('criado_em', dataCorte.toISOString());
         const { data, error } = await query; if (error) throw new Error(error.message);
         // Converte para o formato dos cards "Equipe Radar SIOPE" (somente leitura para o lead)
         const resultado = (data || []).map(m => ({ id: String(m.id), tipo: 'mensagem_admin', descricao: m.texto, data_solicitacao: m.criado_em, lida: false }));
