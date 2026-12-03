@@ -227,9 +227,9 @@
     const body = document.getElementById('rs-fc-body');
     const user = window._radarUser;
 
-    // Lead com acesso pro temporário: exibe card explicativo, bloqueia acesso
-    if (window._leadAcessoProTemp === true) {
-      body.innerHTML = `
+    // Lead com acesso pro temporário: vê o histórico; o card de assinatura aparece no lugar do formulário
+    const isProTemp = window._leadAcessoProTemp === true;
+    const _upsellMensagem = `
       <div style="display:flex;flex-direction:column;align-items:center;gap:14px;padding:32px 16px;text-align:center;">
         <span style="font-size:40px;">💬</span>
         <strong style="font-size:15px;color:var(--rs-text,#f8fafc);font-family:'Syne',system-ui,sans-serif;">
@@ -246,8 +246,6 @@
           Assinar para enviar mensagens
         </button>
       </div>`;
-      return;
-    }
 
     body.innerHTML = '<div class="rs-fc-loading">Carregando…</div>';
 
@@ -334,7 +332,7 @@
       window.__fcSugestaoBloqueada = isBlocked;
     } else {
       window.__fcSugestaoBloqueada = false;
-      html += `<div><label class="rs-fc-label" for="rs-fc-txt">💬 Nova mensagem</label>
+            html += isProTemp ? _upsellMensagem : `<div><label class="rs-fc-label" for="rs-fc-txt">💬 Nova mensagem</label>
             <textarea id="rs-fc-txt" class="rs-fc-textarea" placeholder="Digite sua mensagem ou dúvida…" maxlength="${MAX_CHARS}"></textarea>
             <div class="rs-fc-chars" id="rs-fc-chars">0/${MAX_CHARS}</div>
             </div>
@@ -595,12 +593,23 @@
         const resultado = !dataCorte ? docs : docs.filter(d => { const ds = d.data_solicitacao; return ds && new Date(ds) >= dataCorte; });
         _historicoCache = resultado; _historicoCacheTs = Date.now(); return resultado;
       } else {
-        const leadId = parseInt(user.uid, 10); if (!leadId) return []; let dataCorte = null;
-        try { const { data: leadRow } = await window.supabase.from('leads').select('data_criacao').eq('id', leadId).single(); if (leadRow?.data_criacao) dataCorte = new Date(leadRow.data_criacao); } catch (e) { console.warn('[faleConosco] data_criacao lead:', e.message); }
+        const leadId = parseInt(user.uid, 10); if (!leadId) return []; let dataCorte = null; let leadLegado = null;
+        try { 
+          const { data: leadRow } = await window.supabase.from('leads').select('data_criacao').eq('id', leadId).single(); 
+          if (leadRow?.data_criacao) dataCorte = new Date(leadRow.data_criacao); 
+        } catch (e) { 
+          console.warn('[faleConosco] data_criacao lead:', e.message); 
+        }
+        // Mensagem inicial do formulário de captura (campo legado em leads) entra no histórico
+        try {
+          const { data: leg } = await window.supabase.from('leads').select('mensagem,mensagem_resposta,data_criacao').eq('id', leadId).single();
+          if (leg?.mensagem) leadLegado = { id: 'legado', tipo: 'mensagem', texto: _esc(leg.mensagem), resposta: leg.mensagem_resposta || null, criado_em: leg.data_criacao };
+        } catch (e) { console.warn('[faleConosco] mensagem inicial lead:', e.message); }
+
         let query = window.supabase.from('leads_mensagens').select('*').eq('lead_id', leadId).order('criado_em', { ascending: false }).limit(20);
         if (dataCorte) query = query.gte('criado_em', dataCorte.toISOString());
         const { data, error } = await query; if (error) throw new Error(error.message);
-        const resultado = data || []; _historicoCache = resultado; _historicoCacheTs = Date.now(); return resultado;
+        const resultado = data || []; if (leadLegado) resultado.push(leadLegado); _historicoCache = resultado; _historicoCacheTs = Date.now(); return resultado;
       }
     } catch (e) { console.warn('[faleConosco] histórico:', e.message); return []; }
   }

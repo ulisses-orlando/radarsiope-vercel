@@ -3418,69 +3418,68 @@ function abrirModalResponderMensagem(leadId, mensagem) {
   document.getElementById("modal-responder-mensagem").style.display = "flex";
 }
 
-async function enviarRespostaMensagemLead() {
-  const leadId = document.getElementById("modal-responder-lead-id").value;
-  const resposta = document.getElementById("modal-resposta-texto").value.trim();
-  if (!resposta) return mostrarMensagem("Digite uma resposta.");
-
-  // Buscar dados do lead para enviar e-mail
-  const { data: lead, error } = await window.supabase
-    .from("leads").select("nome,email").eq("id", leadId).single();
-  if (error || !lead) return mostrarMensagem("Lead não encontrado.");
-
+// Envia por e-mail a resposta da equipe ao lead. Retorna { ok, erro }.
+async function _enviarEmailRespostaLead(leadId, resposta) {
   try {
-    // Enviar e-mail via API SES
-    await fetch("https://api.radarsiope.com.br/api/sendViaSES", {
+    const { data: lead, error } = await window.supabase
+      .from("leads").select("nome,email").eq("id", leadId).single();
+    if (error || !lead?.email) return { ok: false, erro: "e-mail do lead não encontrado" };
+
+    const res = await fetch("https://api.radarsiope.com.br/api/sendViaSES", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         nome: lead.nome,
         email: lead.email,
         assunto: "Resposta à sua mensagem — Radar SIOPE",
-        mensagemHtml: `<p>Olá ${lead.nome},</p><p>${resposta}</p>
+        mensagemHtml: `<p>Olá ${lead.nome || ""},</p><p>${String(resposta).replace(/\n/g, "<br>")}</p>
           <p>Atenciosamente,<br><strong>Equipe Radar SIOPE</strong></p>`
       })
     });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || json.ok === false) return { ok: false, erro: json.error || ("HTTP " + res.status) };
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, erro: e.message };
+  }
+}
 
-    // Marcar como respondida no Supabase
-    await window.supabase.from("leads").update({
+// Decrementa o contador de mensagens de leads pendentes
+async function _decrementarPendenciaLeadMensagem() {
+  try {
+    if (window.db) {
+      await window.db.collection('admin_contadores').doc('pendencias')
+        .set({ leads_mensagens: firebase.firestore.FieldValue.increment(-1) }, { merge: true });
+    }
+  } catch (e) { console.warn('[leads] contador leads_mensagens:', e.message); }
+}
+
+async function enviarRespostaMensagemLead() {
+  const leadId = document.getElementById("modal-responder-lead-id").value;
+  const resposta = document.getElementById("modal-resposta-texto").value.trim();
+  if (!resposta) return mostrarMensagem("Digite uma resposta.");
+
+  try {
+    // 1. Salva primeiro: a resposta passa a aparecer no Fale Conosco do app
+    const { error } = await window.supabase.from("leads").update({
       mensagem_respondida: true,
       mensagem_resposta: resposta,
       mensagem_respondida_em: new Date().toISOString()
     }).eq("id", leadId);
+    if (error) throw error;
+
+    await _decrementarPendenciaLeadMensagem();
+
+    // 2. Avisa o lead por e-mail (agora confere o retorno da API)
+    const envio = await _enviarEmailRespostaLead(leadId, resposta);
 
     document.getElementById("modal-responder-mensagem").style.display = "none";
-    mostrarMensagem("✅ Resposta enviada com sucesso!");
-
-    // Decrementa contador de mensagens pendentes
-    try {
-      if (window.db) {
-        await window.db.collection('admin_contadores').doc('pendencias')
-          .set({ leads_mensagens: firebase.firestore.FieldValue.increment(-1) }, { merge: true });
-      }
-    } catch (e) { console.warn('[leads] contador leads_mensagens:', e.message); }
-
-    // Dispara push ao lead (se tiver player_id)
-    try {
-      const { data: leadPush } = await window.supabase
-        .from('leads').select('onesignal_player_id').eq('id', leadId).single();
-      if (leadPush?.onesignal_player_id) {
-        await fetch('/api/push', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-admin-token': window._adminToken || '' },
-          body: JSON.stringify({
-            acao: 'resposta-mensagem',
-            playerId: leadPush.onesignal_player_id,
-            titulo: '💬 Você tem uma resposta!',
-            corpo: 'A equipe Radar SIOPE respondeu sua mensagem. Acesse o Fale Conosco.',
-          }),
-        });
-      }
-    } catch (e) { console.warn('[leads] push resposta:', e.message); }
+    mostrarMensagem(envio.ok
+      ? "✅ Resposta salva e enviada por e-mail!"
+      : "⚠️ Resposta salva no app, mas o e-mail falhou: " + envio.erro);
 
     carregarLeads(true);
     verificarPendenciasLeads();
-
   } catch (e) {
     mostrarMensagem("Erro ao enviar resposta: " + e.message);
   }
@@ -3734,55 +3733,38 @@ async function enviarRespostaLeadMensagem() {
   const origem = document.getElementById('resposta-lead-msg-tipo').value;
   const texto = document.getElementById('resposta-lead-txt').value.trim();
   if (!texto) return mostrarMensagem('Digite uma resposta.');
+  const leadId = _msgLeadAtual;
 
   try {
+    // 1. Salva a resposta (passa a aparecer no Fale Conosco do app)
     if (origem === 'legado') {
-      // Responde campo legado na tabela leads
       const { error } = await window.supabase.from('leads').update({
         mensagem_respondida: true,
         mensagem_resposta: texto,
         mensagem_respondida_em: new Date().toISOString(),
-      }).eq('id', _msgLeadAtual);
+      }).eq('id', leadId);
       if (error) throw error;
     } else {
-      // Responde na tabela leads_mensagens
       const { error } = await window.supabase.from('leads_mensagens').update({
         respondido: true,
         resposta: texto,
         respondido_em: new Date().toISOString(),
       }).eq('id', Number(msgId));
       if (error) throw error;
-
-      // Decrementa contador
-      try {
-        await window.db.collection('admin_contadores').doc('pendencias')
-          .set({ leads_mensagens: firebase.firestore.FieldValue.increment(-1) }, { merge: true });
-      } catch (e) { console.warn('[leads] contador:', e.message); }
-
-      // Dispara push ao lead
-      try {
-        const { data: leadPush } = await window.supabase
-          .from('leads').select('onesignal_player_id').eq('id', _msgLeadAtual).single();
-        if (leadPush?.onesignal_player_id) {
-          await fetch('/api/push', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'x-admin-token': window._adminToken || '' },
-            body: JSON.stringify({
-              acao: 'resposta-mensagem',
-              playerId: leadPush.onesignal_player_id,
-              titulo: '💬 Você tem uma resposta!',
-              corpo: 'A equipe Radar SIOPE respondeu sua mensagem. Acesse o Fale Conosco.',
-            }),
-          });
-        }
-      } catch (e) { console.warn('[leads] push:', e.message); }
     }
 
-    document.getElementById('form-resposta-lead').style.display = 'none';
-    mostrarMensagem('✅ Resposta enviada!');
-    await _carregarMensagensLead(_msgLeadAtual);
-    verificarPendenciasLeads();
+    // 2. Contador de pendências (agora vale para os dois tipos)
+    await _decrementarPendenciaLeadMensagem();
 
+    // 3. Avisa o lead por e-mail
+    const envio = await _enviarEmailRespostaLead(leadId, texto);
+
+    document.getElementById('form-resposta-lead').style.display = 'none';
+    mostrarMensagem(envio.ok
+      ? '✅ Resposta salva e enviada por e-mail!'
+      : '⚠️ Resposta salva no app, mas o e-mail falhou: ' + envio.erro);
+    await _carregarMensagensLead(leadId);
+    verificarPendenciasLeads();
   } catch (e) {
     mostrarMensagem('Erro ao responder: ' + e.message);
   }
