@@ -194,18 +194,14 @@ async function recalcularContadores() {
           .select('*', { count: 'exact', head: true }).eq('status', 'Novo');
         leads_novos = n || 0;
 
-        // Mensagens via campo legado (leads.mensagem)
-        const { count: mLegado } = await window.supabase.from('leads')
+        // Mensagens do formulário de captura ainda sem resposta do admin.
+        // (leads_mensagens agora só guarda mensagens do admin para o lead: não entra na contagem)
+        const { count: mForm } = await window.supabase.from('leads')
           .select('*', { count: 'exact', head: true })
           .or('mensagem_respondida.is.null,mensagem_respondida.eq.false')
           .not('mensagem', 'is', null);
 
-        // Mensagens via nova tabela leads_mensagens (Fale Conosco)
-        const { count: mNovo } = await window.supabase.from('leads_mensagens')
-          .select('*', { count: 'exact', head: true })
-          .eq('respondido', false);
-
-        leads_mensagens = (mLegado || 0) + (mNovo || 0);
+        leads_mensagens = mForm || 0;
       }
     } catch (e) { console.warn('[recalcular] leads:', e.message); }
 
