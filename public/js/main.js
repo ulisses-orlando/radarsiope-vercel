@@ -3422,7 +3422,7 @@ async function _enviarEmailRespostaLead(leadId, texto) {
       .from('leads').select('nome,email').eq('id', leadId).single();
     if (error || !lead?.email) return { ok: false, erro: 'e-mail do lead não encontrado' };
 
-    const res = await fetch('https://api.radarsiope.com.br/api/sendViaSES', {
+    const res = await fetch('/api/enviarEmail', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
