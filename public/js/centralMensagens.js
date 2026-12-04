@@ -274,7 +274,8 @@
       const assinSnap = await db.collection('usuarios')
           .doc(uid)
           .collection('assinaturas')
-          .doc(assinaturaId)
+          .where('status', '==', 'ativa') 
+          .limit(1)
           .get();
 
       if (!assinSnap.exists) return;
@@ -474,7 +475,8 @@
       const assinSnap = await db.collection('usuarios')
           .doc(uid)
           .collection('assinaturas')
-          .doc(assinaturaId)
+          .where('status', '==', 'ativa') 
+          .limit(1)
           .get();
 
       if (!assinSnap.exists) return;
