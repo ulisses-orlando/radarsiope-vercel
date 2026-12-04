@@ -585,8 +585,7 @@
     const perfil = (usuario.tipo_perfil || "").toLowerCase();
 
     if (perfil !== "admin") {
-      window.mostrarMensagem("Acesso restrito. Redirecionando...");
-      window.location.href = "login.html";
+      window.location.replace("login.html");
     }
   </script>
 
