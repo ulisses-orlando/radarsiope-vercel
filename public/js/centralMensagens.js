@@ -8,6 +8,7 @@
 
   const STORAGE_KEY = 'rs_alertas_lidos';
   const LIMITE = 20;
+  const data_inicio = null; // data de início da assinatura ativa do usuário
 
   // Rótulos amigáveis por tipo de alerta
   const TIPO_LABEL = {
@@ -278,11 +279,14 @@
           .limit(1)
           .get();
 
-      if (!assinSnap.exists) return;
+      if (assinSnap.empty) {
+        return;
+      }
 
-      const assinData = assinSnap.data();
+      const assinDoc = assinSnap.docs[0];
+      const assinData = assinDoc.data();
 
-      data_inicio : assinData?.data_inicio?.toDate?.() || null;
+      data_inicio = assinData?.data_inicio?.toDate?.() || null;
       
       // Busca os últimos alertas (todos) ordenados por data
       const snap = await db.collection('alertas_disparados')
@@ -479,9 +483,12 @@
           .limit(1)
           .get();
 
-      if (!assinSnap.exists) return;
+      if (assinSnap.empty) {
+        return;
+      }
 
-      const assinData = assinSnap.data();
+      const assinDoc = assinSnap.docs[0];
+      const assinData = assinDoc.data();
 
       data_inicio : assinData?.data_inicio?.toDate?.() || null
 
