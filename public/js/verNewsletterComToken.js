@@ -865,7 +865,7 @@ function _renderSeletorMunicipio(tituloEl, municipiosPlano, destinatario, acesso
     // Volta ao resumo se estava no histórico
     if (resumoEl) resumoEl.style.display = 'block';
     if (historicoEl) historicoEl.style.display = 'none';
-    if (btn) { btn.style.display = 'none'; btn.innerHTML = '📈 Ver série histórica completa'; }
+    if (btn) { btn.style.display = 'none'; btn.innerHTML = '📈 Ver série histórica'; }
 
     SM.renderSkeleton(container);
 
