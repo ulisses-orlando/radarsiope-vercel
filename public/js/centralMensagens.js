@@ -490,7 +490,7 @@
       const assinDoc = assinSnap.docs[0];
       const assinData = assinDoc.data();
 
-      data_inicio : assinData?.data_inicio?.toDate?.() || null
+      data_inicio : assinData?.data_inicio?.toDate?.() || null;
 
       const snap = await db.collection('alertas_disparados')
         .orderBy('disparado_em', 'desc')
