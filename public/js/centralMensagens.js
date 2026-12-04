@@ -270,7 +270,7 @@
 
       if (!db) throw new Error('Firestore não disponível.');
 
-      const uid = window._radarUser?.uid;
+      const uid = user.uid;
 
       const assinSnap = await db.collection('usuarios')
           .doc(uid)
@@ -474,7 +474,7 @@
       const user = window._radarUser;
       if (!db) return;
 
-      const uid = window._radarUser?.uid;
+      const uid = user.uid;
 
       const assinSnap = await db.collection('usuarios')
           .doc(uid)
