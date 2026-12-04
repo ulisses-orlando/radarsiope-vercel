@@ -1141,11 +1141,11 @@ async function processarEnvioAssinatura(e) {
   }
 
   const isGratuidade = (_cupomAplicado?.valor === 100) || preview.amountCentavos === 0;
-  if (isGratuidade) {
+/*   if (isGratuidade) {
     _municipiosExtrasSelecionados = [];
     const munC = document.getElementById('container-municipios-extra');
     if (munC) { munC.style.display = 'none'; munC.style.pointerEvents = 'none'; }
-  }
+  } */
 
   setStatus('Registrando dados...', '#555');
   try {
@@ -1272,13 +1272,13 @@ async function initAssinatura() {
 
       const isGratuidade = cupom.valor === 100;
       const munContainer = document.getElementById('container-municipios-extra');
-      if (isGratuidade) {
+/*       if (isGratuidade) {
         _municipiosExtrasSelecionados = [];
         if (munContainer) { munContainer.style.display = 'none'; munContainer.style.pointerEvents = 'none'; munContainer.style.opacity = '0.5'; }
         mostrarMensagem('Cupom de gratuidade aplicado.');
-      } else {
+      } else { */
         if (munContainer) { munContainer.style.display = 'block'; munContainer.style.pointerEvents = 'auto'; munContainer.style.opacity = '1'; }
-      }
+      // }
       await atualizarPreview();
     } else {
       _cupomAplicado = null;
