@@ -269,9 +269,24 @@
 
       if (!db) throw new Error('Firestore não disponível.');
 
+      const uid = window._radarUser?.uid;
+
+      const assinSnap = await db.collection('usuarios')
+          .doc(uid)
+          .collection('assinaturas')
+          .doc(assinaturaId)
+          .get();
+
+      if (!assinSnap.exists) return;
+
+      const assinData = assinSnap.data();
+
+      data_inicio : assinData?.data_inicio?.toDate?.() || null;
+      
       // Busca os últimos alertas (todos) ordenados por data
       const snap = await db.collection('alertas_disparados')
         .orderBy('disparado_em', 'desc')
+        .where('disparado_em', '>=', data_inicio)
         .limit(LIMITE)
         .get();
 
@@ -454,8 +469,23 @@
       const user = window._radarUser;
       if (!db) return;
 
+      const uid = window._radarUser?.uid;
+
+      const assinSnap = await db.collection('usuarios')
+          .doc(uid)
+          .collection('assinaturas')
+          .doc(assinaturaId)
+          .get();
+
+      if (!assinSnap.exists) return;
+
+      const assinData = assinSnap.data();
+
+      data_inicio : assinData?.data_inicio?.toDate?.() || null
+
       const snap = await db.collection('alertas_disparados')
         .orderBy('disparado_em', 'desc')
+        .where('disparado_em', '>=', data_inicio)
         .limit(LIMITE)
         .get();
 
