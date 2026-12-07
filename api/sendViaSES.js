@@ -34,6 +34,7 @@ const supabase = createClient(
 // ── Parecer Fundeb: parser + template ───────────────────────────────────
 import { parseDemonstrativoFundeb } from '../lib/parserDemonstrativoFundeb.js';
 import { montarHTMLParecer } from '../lib/parecerFundebTemplate.js';
+import { enviarEmail, emailValido, escaparHtml, dentroDoLimite, chaveLimite } from '../lib/email.js';
 
 // Confere se o uid é assinante com plano ativo, com a feature contratada,
 // e se cod_municipio está dentro do(s) município(s) do plano.
@@ -133,26 +134,33 @@ async function _enviarEmailParecer(req, res) {
     return res.status(400).json({ ok: false, error: 'URL e e-mail são obrigatórios.' });
   }
 
+    // O link só pode apontar para o próprio parecer (evita usar o endpoint para enviar links arbitrários)
+  const prefixoPermitido = `${process.env.NEXT_PUBLIC_BASE_URL}/api/sendViaSES?acao=parecer_fundeb_ver&token=`;
+  if (typeof url_parecer !== 'string' || !url_parecer.startsWith(prefixoPermitido)) {
+    return res.status(400).json({ ok: false, error: 'Link do parecer inválido.' });
+  }
+  if (!emailValido(email)) {
+    return res.status(400).json({ ok: false, error: 'E-mail inválido.' });
+  }
+  if (!(await dentroDoLimite(chaveLimite('dest', email), 6))) {
+    return res.status(429).json({ ok: false, error: 'Muitos envios para este destinatário. Tente mais tarde.' });
+  }
+
   try {
-    const resp = await fetch(`${process.env.NEXT_PUBLIC_BASE_URL}/api/enviarEmail`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        nome: nome || 'Destinatário',
-        email: email,
-        assunto: assunto || 'Parecer do CACS Fundeb',
-        mensagemHtml: `
-          <p>Olá, ${nome || ''}.</p>
+    await enviarEmail({
+      para: email,
+      assunto: assunto || 'Parecer do CACS Fundeb',
+      html: `
+          <p>Olá, ${escaparHtml(nome || '')}.</p>
           <p>O parecer do Fundeb está disponível para visualização:</p>
-          <p><a href="${url_parecer}">Clique aqui para visualizar o parecer</a></p>
+          <p><a href="${escaparHtml(url_parecer)}">Clique aqui para visualizar o parecer</a></p>
           <p style="color:#64748b;font-size:12px">Radar SIOPE — radarsiope.com.br</p>
         `,
-      }),
     });
-    if (resp.ok) return res.status(200).json({ ok: true });
-    return res.status(500).json({ ok: false, error: 'Falha ao enviar e-mail.' });
+    return res.status(200).json({ ok: true });
   } catch (err) {
-    return res.status(500).json({ ok: false, error: err.message });
+    console.error('[enviar_email_parecer]', err.message);
+    return res.status(500).json({ ok: false, error: 'Falha ao enviar e-mail.' });
   }
 }
 
@@ -215,22 +223,17 @@ async function _parecerFundebFinalizar(req, res) {
   let enviadoEmail = false;
   if (enviar_email !== false) {
     try {
-      const respEmail = await fetch(`${process.env.NEXT_PUBLIC_BASE_URL}/api/enviarEmail`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          nome: presidente_cacs_nome,
-          email: presidente_cacs_email,
-          assunto: `Parecer do CACS Fundeb ${exercicio} — pronto para análise`,
-          mensagemHtml: `
-          <p>Olá, ${presidente_cacs_nome || ''}.</p>
-          <p>O parecer do Fundeb referente ao exercício de ${exercicio} foi gerado e está disponível para análise do CACS.</p>
+        await enviarEmail({
+        para: presidente_cacs_email,
+        assunto: `Parecer do CACS Fundeb ${exercicio} — pronto para análise`,
+        html: `
+          <p>Olá, ${escaparHtml(presidente_cacs_nome || '')}.</p>
+          <p>O parecer do Fundeb referente ao exercício de ${escaparHtml(exercicio)} foi gerado e está disponível para análise do CACS.</p>
           <p><a href="${urlDownload}">Clique aqui para visualizar o parecer</a></p>
           <p style="color:#64748b;font-size:12px">Radar SIOPE — radarsiope.com.br</p>
         `,
-        }),
       });
-      enviadoEmail = respEmail.ok;
+      enviadoEmail = true;
     } catch (err) {
       console.error('[parecer_fundeb_finalizar] Erro ao enviar e-mail:', err.message);
     }

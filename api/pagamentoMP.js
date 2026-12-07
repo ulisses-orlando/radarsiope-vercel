@@ -6,6 +6,7 @@ export const config = { runtime: 'nodejs', api: { bodyParser: false } };
 import crypto from 'crypto';
 import admin from 'firebase-admin';
 import { processarResultadoQuiz } from '../lib/academiaCore.js';
+import { enviarEmail } from '../lib/email.js';
 
 // Inicializa Firebase (atenção ao formato da PRIVATE_KEY no Vercel: use \\n)
 if (!admin.apps.length) {
@@ -154,15 +155,7 @@ async function _enviarEmailLinkAcesso({ nome, email, link }) {
         </p>
       </div>`;
   try {
-    await fetchWithTimeout(
-      `${process.env.NEXT_PUBLIC_BASE_URL}/api/enviarEmail`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ nome, email, assunto, mensagemHtml }),
-      },
-      8000
-    );
+    await enviarEmail({ para: email, assunto, html: mensagemHtml });
     return true;
   } catch (e) {
     console.error('[link-acesso] Falha no envio de e-mail:', e.message);
@@ -601,20 +594,7 @@ async function dispararMensagemAutomatica(momento, dados) {
 
     const mensagemHtml = aplicarPlaceholders(msg.mensagem_html, dados);
 
-    await fetchWithTimeout(
-      `${process.env.NEXT_PUBLIC_BASE_URL}/api/enviarEmail`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          nome: dados.nome,
-          email: dados.email,
-          assunto: msg.titulo,
-          mensagemHtml
-        })
-      },
-      8000   // 8s — não bloqueia o handler além desse tempo
-    );
+    await enviarEmail({ para: dados.email, assunto: msg.titulo, html: mensagemHtml });
   } catch (error) {
     console.error('❌ Erro no disparo automático:', error);
   }
