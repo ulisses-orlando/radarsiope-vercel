@@ -728,5 +728,11 @@
       try { _unsubscribeMensagensAdmin(); } catch (_) { }
       _unsubscribeMensagensAdmin = null;
     }
+    // ✅ Reinicia o listener automaticamente (garante tempo real após troca de edição)
+    const user = window._radarUser;
+    if (user && user.uid && user.segmento === 'assinante') {
+      setTimeout(() => _iniciarListenerMensagensAdmin(user.uid), 300);
+    }
   };
+
 })();
