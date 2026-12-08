@@ -480,57 +480,21 @@ function _renderHTML() {
 // ─── Eventos e lógica ─────────────────────────────────────────────────────────
 async function _bindEventos() {
   const statusEl = document.getElementById('push-auth-status');
-  const cached = sessionStorage.getItem('_pushAdminToken');
-  if (cached) {
-    _pushAdminToken = cached;
-    window._adminToken = cached;
-    if (statusEl) {
-      statusEl.style.background = '#f0fdf4';
-      statusEl.style.color = '#166534';
-      statusEl.style.border = '1px solid #bbf7d0';
-      statusEl.textContent = '✅ Admin autenticado.';
-    }
-    return;
-  }
-  const usuarioLogado = JSON.parse(localStorage.getItem('usuarioLogado') || '{}');
-  const email = usuarioLogado?.email;
-  if (!email) {
-    if (statusEl) {
-      statusEl.style.background = '#fef2f2';
-      statusEl.style.color = '#991b1b';
-      statusEl.style.border = '1px solid #fecaca';
-      statusEl.textContent = '❌ Sessão expirada. Faça login novamente.';
-    }
-    return;
-  }
-  try {
-    const resp = await fetch('/api/push', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ acao: 'admin-token', email }),
-    });
-    const text = await resp.text();
-    let data;
-    try { data = JSON.parse(text); } catch { throw new Error('Resposta inválida da API'); }
-    if (data.ok && data.token) {
-      _pushAdminToken = data.token;
-      sessionStorage.setItem('_pushAdminToken', data.token);
-      window._adminToken = data.token;
-      if (statusEl) {
-        statusEl.style.background = '#f0fdf4';
-        statusEl.style.color = '#166534';
-        statusEl.style.border = '1px solid #bbf7d0';
-        statusEl.textContent = `✅ Admin autenticado como ${email}.`;
-      }
-    } else throw new Error(data.error || 'Não autorizado');
-  } catch (err) {
-    if (statusEl) {
-      statusEl.style.background = '#fef2f2';
-      statusEl.style.color = '#991b1b';
-      statusEl.style.border = '1px solid #fecaca';
-      statusEl.textContent = `❌ Falha na autenticação: ${err.message}`;
-    }
-  }
+  const pintar = (ok, texto) => {
+    if (!statusEl) return;
+    statusEl.style.background = ok ? '#f0fdf4' : '#fef2f2';
+    statusEl.style.color = ok ? '#166534' : '#991b1b';
+    statusEl.style.border = ok ? '1px solid #bbf7d0' : '1px solid #fecaca';
+    statusEl.textContent = texto;
+  };
+
+  // A autenticação é a sessão do Firebase (js/adminAuth.js); o ID token segue em cada chamada via adminFetch.
+  const user = await (window.adminAuthPronto || Promise.resolve(null));
+  if (!user) { pintar(false, '❌ Sessão expirada. Faça login novamente.'); return; }
+
+  _pushAdminToken = 'firebase-auth';          // marcador de "autenticado" usado pelos botões da tela
+  sessionStorage.removeItem('_pushAdminToken'); // descarta token antigo, se existir
+  pintar(true, `✅ Admin autenticado como ${user.email}.`);
 }
 
 window._pushOnTipoChange = async function () {
@@ -579,7 +543,7 @@ async function _pushCarregarMunicipios(publico) {
   if (_municipiosCache[pubKey]) { _renderMunicipios(_municipiosCache[pubKey], pubKey); return; }
   if (!_pushAdminToken) { document.querySelector('#push-municipios-wrap .mun-loading').textContent = '⚠️ Autentique-se primeiro.'; return; }
   try {
-    const resp = await fetch('/api/push', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-admin-token': _pushAdminToken }, body: JSON.stringify({ acao: 'buscar-municipios', publico: pubKey }) });
+    const resp = await adminFetch('/api/push', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ acao: 'buscar-municipios', publico: pubKey }) });
     const text = await resp.text(); let data; try { data = JSON.parse(text); } catch { throw new Error('Resposta inválida'); }
     if (!data.ok) throw new Error(data.error);
     _municipiosCache[pubKey] = data.municipios || [];
@@ -691,7 +655,7 @@ window._pushEnviar = async function () {
   if (publico !== 'todos') body.parametros._publico = publico;
   if (feature && feature !== 'todos') body.parametros._feature = feature;
   try {
-    const resp = await fetch('/api/push', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-admin-token': _pushAdminToken }, body: JSON.stringify(body) });
+    const resp = await adminFetch('/api/push', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const data = await resp.json();
     resultado.style.display = 'block';
     if (data.ok) {
@@ -1097,12 +1061,9 @@ async function _appmsgConsultarTotalAtivos() {
 
   try {
     // Tenta contar via API do backend (mais performático)
-    const resp = await fetch('/api/sendViaSES?acao=appmsg', {
+    const resp = await adminFetch('/api/sendViaSES?acao=appmsg', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-admin-token': _pushAdminToken || window._adminToken || ''
-      },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ acao: 'contar-ativos' })
     });
 
@@ -1333,12 +1294,9 @@ window._appmsgEnviarLote = async function () {
     barra.style.width = '50%';
 
     try {
-      const resp = await fetch('/api/sendViaSES?acao=appmsg', {
+      const resp = await adminFetch('/api/sendViaSES?acao=appmsg', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-admin-token': _pushAdminToken || window._adminToken || ''
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           acao: 'enviar-todos-ativos',
           titulo,

@@ -14,7 +14,7 @@ const _CAL_ADM_SIS = {
 const _CAL_ADM_TIP = {
   repasse: 'Repasse', prazo: 'Prazo',
   reuniao: 'Reunião', mandato: 'Mandato',
-   outro: 'Outro', publicacao: 'Publicação',
+  publicacao: 'Publicação', outro: 'Outro', 
 };
 const _CAL_ADM_STA = {
   previsto: 'Previsto', confirmado: 'Confirmado', realizado: 'Realizado',
@@ -37,13 +37,13 @@ let _cadRepEditando   = null;
 // ─── API helpers ──────────────────────────────────────────────────────────────
 async function _cadGet(acao, params = {}) {
   const qs = new URLSearchParams({ acao, ...params });
-  const res = await fetch(`${_CAL_ADM_API}?${qs}`);
+  const res = await adminFetch(`${_CAL_ADM_API}?${qs}`);
   const json = await res.json();
   if (!json.ok) throw new Error(json.error || 'Erro na API');
   return json;
 }
 async function _cadPost(acao, body) {
-  const res = await fetch(`${_CAL_ADM_API}?acao=${acao}`, {
+  const res = await adminFetch(`${_CAL_ADM_API}?acao=${acao}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),

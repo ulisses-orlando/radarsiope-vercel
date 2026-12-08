@@ -448,17 +448,20 @@ window.gerarHashSenha = async function (senha) {
   return hashHex;
 }
 
-window.fazerLogoff = function () {
+window.fazerLogoff = async function () {
   const status = document.getElementById("status-logoff");
   status.innerText = "Encerrando sessão...";
   status.style.color = "black";
 
-  // Limpa dados do usuário
+  // Encerra a sessão do Firebase (admin) e limpa dados do usuário
+  try { if (window.auth && window.auth.currentUser) await window.auth.signOut(); } catch (e) { /* segue */ }
   localStorage.removeItem("usuarioLogado");
+  sessionStorage.removeItem("_pushAdminToken");
 
-  // Redireciona para login
+  // Redireciona para o login correspondente
+  const destino = window.location.pathname.endsWith("admin.html") ? "admin-login.html" : "login.html";
   setTimeout(() => {
-    window.location.href = "login.html";
+    window.location.href = destino;
   }, 1000);
 };
 

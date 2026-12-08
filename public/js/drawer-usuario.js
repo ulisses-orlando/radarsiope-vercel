@@ -1115,9 +1115,9 @@ async function _salvarResposta(uid, solId, solSnap, novoStatus, resposta) {
       const userSnap = await db.collection('usuarios').doc(uid).get();
       const playerId = userSnap.data()?.onesignal_player_id;
       if (playerId) {
-        await fetch('/api/push', {
+        await adminFetch('/api/push', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-admin-token': window._adminToken || '' },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             acao: 'resposta-mensagem',
             playerId,
@@ -1502,7 +1502,7 @@ async function _enviarLinkAcessoAdmin(uid, solId, assinaturaId, revogar) {
   btns?.forEach(b => { b.disabled = true; });
 
   try {
-    const resp = await fetch('/api/pagamentoMP?acao=admin-enviar-link-acesso', {
+    const resp = await adminFetch('/api/pagamentoMP?acao=admin-enviar-link-acesso', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ uid, solId, assinaturaId, revogar }),
