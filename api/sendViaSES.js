@@ -14,7 +14,7 @@ if (!admin.apps.length) {
 }
 const db = admin.firestore();
 
-import { SESClient, SendEmailCommand } from '@aws-sdk/client-ses';
+/* import { SESClient, SendEmailCommand } from '@aws-sdk/client-ses';
 
 const sesClient = new SESClient({
   region: process.env.AWS_REGION || 'sa-east-1',
@@ -22,7 +22,7 @@ const sesClient = new SESClient({
     accessKeyId: process.env.AWS_ACCESS_KEY_ID,
     secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY
   }
-});
+}); */
 
 import { createClient } from '@supabase/supabase-js';
 
@@ -35,6 +35,7 @@ const supabase = createClient(
 import { parseDemonstrativoFundeb } from '../lib/parserDemonstrativoFundeb.js';
 import { montarHTMLParecer } from '../lib/parecerFundebTemplate.js';
 import { enviarEmail, emailValido, escaparHtml, dentroDoLimite, chaveLimite } from '../lib/email.js';
+import { exigirAdmin } from '../lib/authAdmin.js';
 
 // Confere se o uid é assinante com plano ativo, com a feature contratada,
 // e se cod_municipio está dentro do(s) município(s) do plano.
@@ -851,11 +852,8 @@ async function _relatorioConformidade(req, res) {
 
 // ─── App Message: enviar para todos os assinantes ativos ─────────────────────
 async function _appmsgEnviarTodosAtivos(req, res) {
-  // Proteção mínima: exige o header x-admin-token (o front já envia)
-  const adminToken = req.headers['x-admin-token'] || req.headers['X-Admin-Token'];
-  if (!adminToken) {
-    return res.status(401).json({ ok: false, error: 'Token admin ausente.' });
-  }
+  const adm = await exigirAdmin(req, res);
+  if (!adm) return;
 
   const body = await _lerBody(req);
   const { titulo, corpo, permite_resposta, admin_nome } = body || {};
@@ -864,7 +862,7 @@ async function _appmsgEnviarTodosAtivos(req, res) {
     return res.status(400).json({ ok: false, error: 'titulo e corpo são obrigatórios.' });
   }
 
-  const adminNome = admin_nome || 'Admin';
+  const adminNome = adm.nome;
   let total = 0;
   let enviados = 0;
   let lastDoc = null;
@@ -965,6 +963,12 @@ export default async function handler(req, res) {
     }
   }
 
+  // Todas as ações do calendário são administrativas (o calendário público lê o Supabase direto)
+  if (acao && acao.startsWith('calendario_')) {
+    const adm = await exigirAdmin(req, res);
+    if (!adm) return;
+  }
+
   // ── Calendário admin ─────────────────────────────────────────────────────────
   if (acao === 'calendario_listar') {
     const { sistema, tipo, status, incluirInativos } = req.query;
@@ -1052,35 +1056,5 @@ export default async function handler(req, res) {
     return _appmsgEnviarTodosAtivos(req, res);
   }
 
-  // ── SES: envio de e-mail ───────────────────────────────────────────────────
-  res.setHeader('Access-Control-Allow-Origin', 'https://radarsiope-vercel.vercel.app');
-  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-
-  if (req.method === 'OPTIONS') return res.status(200).end();
-  if (req.method !== 'POST') return res.status(405).json({ ok: false, error: 'Método não permitido' });
-
-  const body = await _lerBody(req);
-  const { email, nome, mensagemHtml, assunto } = body;
-
-  if (!email || !mensagemHtml) {
-    return res.status(400).json({ ok: false, error: 'Campos obrigatórios: email e mensagemHtml' });
-  }
-
-  const params = {
-    Source: '"Radar SIOPE - Newsletter" <contato@radarsiope.com.br>',
-    Destination: { ToAddresses: [email] },
-    Message: {
-      Subject: { Charset: 'UTF-8', Data: assunto || 'Radar SIOPE - Newsletter' },
-      Body: { Html: { Charset: 'UTF-8', Data: mensagemHtml } }
-    }
-  };
-
-  try {
-    const result = await sesClient.send(new SendEmailCommand(params));
-    return res.status(200).json({ ok: true, result });
-  } catch (err) {
-    console.error('❌ Erro SES:', err);
-    return res.status(500).json({ ok: false, error: err.message, code: err.name });
-  }
+    return res.status(404).json({ ok: false, error: 'Ação desconhecida.' });
 }

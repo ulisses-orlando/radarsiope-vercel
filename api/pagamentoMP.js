@@ -6,6 +6,7 @@ export const config = { runtime: 'nodejs', api: { bodyParser: false } };
 import crypto from 'crypto';
 import admin from 'firebase-admin';
 import { processarResultadoQuiz } from '../lib/academiaCore.js';
+import { exigirAdmin } from '../lib/authAdmin.js';
 import { enviarEmail } from '../lib/email.js';
 
 // Inicializa Firebase (atenção ao formato da PRIVATE_KEY no Vercel: use \\n)
@@ -1673,7 +1674,11 @@ export default async function handler(req, res) {
 
     if (acao === 'solicitar-link-acesso') return _handleSolicitarLinkAcesso(req, res);
 
-    if (acao === 'admin-enviar-link-acesso') return _handleAdminEnviarLinkAcesso(req, res);
+    if (acao === 'admin-enviar-link-acesso') {
+      const adm = await exigirAdmin(req, res);
+      if (!adm) return;
+      return _handleAdminEnviarLinkAcesso(req, res);
+    }
 
     if (req.method === 'GET' && acao === 'quiz-historico') {
       return _handleQuizHistorico(req, res);

@@ -28,6 +28,8 @@
 export const config = { runtime: 'nodejs' };
 
 import admin from 'firebase-admin';
+import crypto from 'crypto';
+import { exigirAdmin } from '../lib/authAdmin.js';
 
 // ─── Supabase (lazy — só instanciado nas ações token/consent) ─────────────────
 let _supabase = null;
@@ -144,6 +146,20 @@ const TEMPLATES = {
   },
 };
 
+// Autoriza (a) o ID token de um admin do Firebase (painel) ou (b) o ADMIN_API_TOKEN, que agora vale
+// só para chamadas máquina-a-máquina (ex.: script Python) e NUNCA é entregue ao navegador.
+// Devolve um objeto se autorizado; caso contrário já respondeu 401/403 e devolve null.
+async function _autorizarAdminOuMaquina(req, res) {
+  const tokenMaquina = req.headers['x-admin-token'];
+  const esperado = process.env.ADMIN_API_TOKEN;
+  if (tokenMaquina && esperado) {
+    const a = Buffer.from(String(tokenMaquina));
+    const b = Buffer.from(esperado);
+    if (a.length === b.length && crypto.timingSafeEqual(a, b)) return { maquina: true };
+  }
+  return exigirAdmin(req, res);
+}
+
 // ─── Handler principal ────────────────────────────────────────────────────────
 export default async function handler(req, res) {
   // CORS
@@ -155,7 +171,7 @@ export default async function handler(req, res) {
   const _origin = req.headers.origin || '';
   res.setHeader('Access-Control-Allow-Origin', _allowedOrigins.includes(_origin) ? _origin : _allowedOrigins[0]);
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-admin-token');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-admin-token');
   if (req.method === 'OPTIONS') return res.status(204).end();
   if (req.method !== 'POST')   return res.status(405).json({ ok: false, error: 'Método não permitido.' });
 
@@ -166,11 +182,11 @@ export default async function handler(req, res) {
   switch (acao) {
     case 'token':             return _handleToken(dados, res);
     case 'consent':           return _handleConsent(dados, res);
-    case 'admin-token':       return _handleAdminToken(dados, res);
+    case 'admin-token':       return res.status(410).json({ ok: false, error: 'Ação removida: use o login de administrador.' });
     case 'buscar-municipios': return _handleBuscarMunicipios(req, dados, res);
     case 'alerta':            return _handleAlerta(req, dados, res);
     case 'sincronizar-tags':  return _handleSincronizarTags(dados, res);
-    case 'resposta-mensagem': return _handleRespostaMensagem(dados, res);
+    case 'resposta-mensagem': return _handleRespostaMensagem(req, dados, res);
     default:                  return res.status(400).json({ ok: false, error: `Ação desconhecida: ${acao}` });
   }
 }
@@ -182,10 +198,8 @@ export default async function handler(req, res) {
 // Requer header x-admin-token.
 // Body extra: { publico: 'assinantes' | 'leads' }
 async function _handleBuscarMunicipios(req, { publico }, res) {
-  const token = req.headers['x-admin-token'];
-  if (!token || token !== process.env.ADMIN_API_TOKEN) {
-    return res.status(401).json({ ok: false, error: 'Não autorizado.' });
-  }
+  const adm = await _autorizarAdminOuMaquina(req, res);
+  if (!adm) return;
 
   if (!publico || !['assinantes', 'leads'].includes(publico)) {
     return res.status(400).json({ ok: false, error: 'publico deve ser "assinantes" ou "leads".' });
@@ -246,45 +260,6 @@ async function _handleBuscarMunicipios(req, { publico }, res) {
   } catch (err) {
     console.error('[push/buscar-municipios]:', err);
     return res.status(500).json({ ok: false, error: 'Erro ao buscar municípios.' });
-  }
-}
-
-// ─── AÇÃO: admin-token ────────────────────────────────────────────────────────
-// Valida se o email pertence a um admin no Firestore e retorna o ADMIN_API_TOKEN.
-// O painel chama isso automaticamente no carregamento — zero digitação manual.
-// Body extra: { email }
-async function _handleAdminToken({ email }, res) {
-  if (!email) {
-    return res.status(400).json({ ok: false, error: 'email é obrigatório.' });
-  }
-
-  try {
-    // Busca o usuário no Firestore pelo email
-    const snap = await db.collection('usuarios')
-      .where('email', '==', email.toLowerCase().trim())
-      .limit(1)
-      .get();
-
-    if (snap.empty) {
-      return res.status(403).json({ ok: false, error: 'Usuário não encontrado.' });
-    }
-
-    const usuario = snap.docs[0].data();
-
-    // Só admins podem obter o token
-    if (usuario.tipo_perfil !== 'Admin') {
-      return res.status(403).json({ ok: false, error: 'Acesso negado.' });
-    }
-
-    // Retorna o token — trafega sobre HTTPS, exposto apenas para Admin validado
-    return res.status(200).json({
-      ok:    true,
-      token: process.env.ADMIN_API_TOKEN,
-    });
-
-  } catch (err) {
-    console.error('[push/admin-token] Firestore:', err);
-    return res.status(500).json({ ok: false, error: 'Erro interno.' });
   }
 }
 
@@ -356,11 +331,9 @@ async function _handleConsent({ leadId, aceito, plataforma }, res) {
 //   _url_override : string                               → substitui a URL do template
 //   _municipios   : [{ cod, nome }, ...]                 → múltiplos municípios com OR
 async function _handleAlerta(req, { tipo, parametros = {}, habilitado = true }, res) {
-  // Autenticação — só admin/Python pode disparar alertas
-  const token = req.headers['x-admin-token'];
-  if (!token || token !== process.env.ADMIN_API_TOKEN) {
-    return res.status(401).json({ ok: false, error: 'Não autorizado.' });
-  }
+  // Autenticação — só admin (painel) ou chamada máquina-a-máquina (Python) pode disparar alertas
+  const adm = await _autorizarAdminOuMaquina(req, res);
+  if (!adm) return;
 
   if (!tipo) return res.status(400).json({ ok: false, error: 'Campo "tipo" obrigatório.' });
 
@@ -512,8 +485,12 @@ async function _handleAlerta(req, { tipo, parametros = {}, habilitado = true }, 
 }
 
 // ─── Push individual: notifica usuário sobre resposta recebida ───────────────
-async function _handleRespostaMensagem(dados, res) {
+async function _handleRespostaMensagem(req, dados, res) {
+  const adm = await _autorizarAdminOuMaquina(req, res);
+  if (!adm) return;
+
   const { playerId, titulo, corpo } = dados;
+  
   if (!playerId) return res.status(400).json({ ok: false, error: 'playerId obrigatório.' });
 
   const t = titulo || '💬 Você tem uma resposta!';
