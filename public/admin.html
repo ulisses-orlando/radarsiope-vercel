@@ -581,12 +581,9 @@
 <body>
   <!-- Configuração e inicialização -->
   <script>
-    const usuario = JSON.parse(localStorage.getItem("usuarioLogado") || "{}");
-    const perfil = (usuario.tipo_perfil || "").toLowerCase();
-
-    if (perfil !== "admin") {
-      window.location.replace("login.html");
-    }
+    // A página só aparece depois que o Firebase Auth confirmar um administrador (js/adminAuth.js).
+    // O antigo teste por localStorage foi removido: ele podia ser forjado no navegador.
+    document.documentElement.style.visibility = "hidden";
   </script>
 
   <!-- Firebase SDKs -->
@@ -596,6 +593,7 @@
 
   <!-- Inicialização do Firebase -->
   <script src="js/firebase-init.js"></script>
+  <script src="js/adminAuth.js"></script>
   <script src="js/verificarLotesPendentes.js" defer></script>
 
   <button id="btn-abrir-menu" onclick="toggleSidebarMobile()">☰ Menu</button>
