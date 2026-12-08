@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Radar SIOPE — Acesso administrativo</title>
+  <style>
+    body { font-family: sans-serif; margin: 0; background: #f4f4f4; display: flex; justify-content: center; align-items: center; height: 100vh; }
+    .login-container { background: #fff; padding: 40px; border-radius: 12px; box-shadow: 0 4px 12px rgba(0, 0, 0, .2); max-width: 400px; width: 90%; text-align: center; }
+    .login-container h2 { margin: 0 0 24px; color: #2c3e50; }
+    #btn-google { width: 100%; padding: 12px; background: #007acc; color: #fff; border: none; border-radius: 6px; font-size: 1em; cursor: pointer; }
+    #btn-google:hover { background: #005fa3; }
+    #btn-google:disabled { opacity: .6; cursor: default; }
+    #mensagem-login { margin-top: 16px; font-weight: bold; color: #c0392b; min-height: 1.2em; }
+  </style>
+</head>
+
+<body>
+  <div class="login-container">
+    <h2>🔐 Acesso administrativo</h2>
+    <button id="btn-google" type="button">Entrar com Google</button>
+    <p id="mensagem-login"></p>
+  </div>
+
+  <script src="https://www.gstatic.com/firebasejs/10.0.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.0.0/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.0.0/firebase-firestore-compat.js"></script>
+  <script src="js/firebase-init.js"></script>
+
+  <script>
+    (function () {
+      'use strict';
+      const btn = document.getElementById('btn-google');
+      const msg = document.getElementById('mensagem-login');
+      let entrando = false;
+
+      async function validar(user) {
+        try {
+          // true = renova o token para enxergar a claim recém-atribuída
+          const r = await user.getIdTokenResult(true);
+          if (r.claims.papel === 'admin') {
+            localStorage.setItem('usuarioLogado', JSON.stringify({
+              id: user.uid, nome: user.displayName || user.email, email: user.email, tipo_perfil: 'Admin'
+            }));
+            window.location.replace('admin.html');
+            return;
+          }
+          await firebase.auth().signOut();
+          msg.textContent = 'A conta ' + (user.email || '') + ' não tem permissão de administrador.';
+        } catch (e) {
+          msg.textContent = 'Não foi possível validar o acesso. Tente novamente.';
+        }
+        btn.disabled = false;
+      }
+
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        msg.textContent = '';
+        entrando = true;
+        try {
+          const provider = new firebase.auth.GoogleAuthProvider();
+          provider.setCustomParameters({ prompt: 'select_account' });
+          const cred = await firebase.auth().signInWithPopup(provider);
+          await validar(cred.user);
+        } catch (e) {
+          btn.disabled = false;
+          if (e.code === 'auth/popup-closed-by-user' || e.code === 'auth/cancelled-popup-request') return;
+          msg.textContent = e.code === 'auth/unauthorized-domain'
+            ? 'Este domínio não está autorizado no Firebase Authentication.'
+            : 'Falha ao entrar com Google.';
+        } finally {
+          entrando = false;
+        }
+      });
+
+      // Sessão já existente: valida e entra direto
+      firebase.auth().onAuthStateChanged((u) => { if (u && !entrando) validar(u); });
+    })();
+  </script>
+</body>
+
+</html>
