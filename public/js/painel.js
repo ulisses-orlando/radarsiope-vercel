@@ -89,7 +89,7 @@ async function carregarAssinaturas(uid) {
     }
 
     const assinSnap = await db.collection('usuarios').doc(uid)
-      .collection('assinaturas').orderBy('createdAt', 'desc').get();
+      .collection('assinaturas').orderBy('data_cadastro', 'desc').get();
 
     if (assinSnap.empty) {
       container.innerHTML = `
