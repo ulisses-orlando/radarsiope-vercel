@@ -717,6 +717,15 @@
       if (typeof window._checarSessaoCritica === 'function') window._checarSessaoCritica();
       return;
     }
+
+    // Painel pediu para ler uma edição: fecha o modal e abre a edição no app
+    if (e.data?.tipo === 'rs:abrirEdicao') {
+      const id = String(e.data?.newsletterId || '');
+      if (!/^[\w-]{1,100}$/.test(id)) return;
+      _fecharModalLogin();
+      if (typeof window.navegarParaEdicao === 'function') window.navegarParaEdicao(id);
+      return;
+    }
   });
 
   // Expõe para uso externo
