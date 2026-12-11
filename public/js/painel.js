@@ -3,9 +3,9 @@ let filtroStatusSolicitacoes = 'todos';
 let solicitacaoEmEdicao = { usuarioId: null, solicitacaoId: null };
 
 // ─── Inicialização ────────────────────────────────────────────────────────────
-document.addEventListener('DOMContentLoaded', () => {
-  const usuario = JSON.parse(localStorage.getItem('usuarioLogado'));
-  if (!usuario) { window.location.href = 'login.html'; return; }
+document.addEventListener('DOMContentLoaded', async () => {
+  const usuario = _usuarioSessao();
+  if (!usuario || !(await _sessaoAtiva(usuario))) { _mostrarSemSessao(); return; }
 
   const uid = usuario.id;
 
@@ -15,12 +15,58 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const nomeEl = document.getElementById('nome-usuario');
   if (nomeEl) {
-    nomeEl.textContent = (usuario.nome || usuario.email || 'Usuário') +
-      (usuario.tipo_perfil ? ` (${usuario.tipo_perfil})` : '');
+    nomeEl.textContent = usuario.nome || usuario.email || 'Usuário';
   }
 });
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
+// ─── Identidade do assinante (sessão do app) ──────────────────────────────────
+// O acesso ao painel vem da sessão criada pelo link do e-mail (rs_pwa_session).
+function _usuarioSessao() {
+  try {
+    const s = JSON.parse(localStorage.getItem('rs_pwa_session') || 'null');
+    if (!s || !s.uid) return null;
+    return { id: s.uid, nome: s.nome || '', email: s.email || '', session_id: s.session_id || '' };
+  } catch (_) { return null; }
+}
+
+// Confere no servidor se a sessão segue ativa (mesma rota usada pelo app)
+async function _sessaoAtiva(usuario) {
+  const session_id = sessionStorage.getItem('rs_tab_session_id') || usuario.session_id;
+  if (!session_id) return false;
+  try {
+    const resp = await fetch('/api/pagamentoMP?acao=validar-sessao', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uid: usuario.id, session_id }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    return !!(resp.ok && data.valido);
+  } catch (_) {
+    return true; // sem rede: mesmo benefício da dúvida do app
+  }
+}
+
+// Sem sessão válida: dentro do app avisa o pai (fecha o modal); fora, mostra orientação
+function _mostrarSemSessao() {
+  if (window.parent !== window) {
+    try { window.parent.postMessage({ tipo: 'rs:sessaoInvalida' }, window.location.origin); } catch (_) {}
+  }
+  document.body.innerHTML = `
+    <div style="font-family:system-ui,sans-serif;max-width:420px;margin:12vh auto;padding:28px;
+                text-align:center;background:#fff;border-radius:14px;box-shadow:0 4px 12px rgba(0,0,0,.15)">
+      <div style="font-size:34px">🔒</div>
+      <h2 style="margin:10px 0 6px;color:#0f3a5f">Acesse pelo app</h2>
+      <p style="color:#475569;font-size:14px;line-height:1.5;margin:0">
+        A Área do Assinante abre a partir do app do Radar SIOPE, no aparelho em que você ativou o seu acesso.
+        Se precisar de um novo link, peça pela tela de entrada do app.
+      </p>
+      <a href="https://app.radarsiope.com.br/verNewsletterComToken.html" target="_top"
+         style="display:inline-block;margin-top:16px;padding:10px 18px;background:#007acc;color:#fff;
+                border-radius:8px;text-decoration:none;font-weight:700">Abrir o app</a>
+    </div>`;
+}
+
 function fmtData(valor) {
   if (!valor) return '—';
   const d = typeof valor?.toDate === 'function' ? valor.toDate() : new Date(valor);
@@ -361,7 +407,7 @@ async function carregarBibliotecaNewsletters(uid) {
 
         const btnAcao = _noIframe
           ? `<button class="btn-ver-nl"
-               onclick="window.parent.postMessage({tipo:'rs:abrirEdicao',newsletterId:'${nid}'}, '*')">
+               onclick="window.parent.postMessage({tipo:'rs:abrirEdicao',newsletterId:'${nid}'}, window.location.origin)">
                Ler edição →
              </button>`
           : `<a href="${url}" class="btn-ver-nl" target="_blank">Ler edição →</a>`;
@@ -389,7 +435,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
 // ─── ENVIO DE SOLICITAÇÃO (ATUALIZADA COM FLUXO DE CANCELAMENTO) ─────────────
 async function enviarSolicitacao() {
-  const usuario = JSON.parse(localStorage.getItem('usuarioLogado'));
+  const usuario = _usuarioSessao();
+  if (!usuario) { _mostrarSemSessao(); return; }
   const tipoEl = document.getElementById('tipo-suporte');
   const descEl = document.getElementById('mensagem-suporte');
   const feedback = document.getElementById('suporte-feedback');
@@ -405,12 +452,6 @@ async function enviarSolicitacao() {
   // 🔹 Intercepta cancelamento
   if (tipo.toLowerCase().includes('cancelamento')) {
     await _processarSolicitacaoCancelamento(usuario.id, descricao);
-    return;
-  }
-
-  // 🔹 Intercepta solicitação de novo link de acesso
-  if (tipo === 'solicitar_link_acesso') {
-    await _processarSolicitacaoLinkAcesso(usuario.id, descricao);
     return;
   }
 
@@ -502,48 +543,6 @@ async function _processarSolicitacaoCancelamento(uid, descricao) {
   });
 }
 
-// ─── SOLICITAÇÃO DE NOVO LINK DE ACESSO ──────────────────────────────────────
-async function _processarSolicitacaoLinkAcesso(uid, descricao) {
-  const feedback = document.getElementById('suporte-feedback');
-  if (feedback) feedback.innerHTML = '<span style="color:var(--muted)">⏳ Enviando...</span>';
-
-  try {
-    // Busca assinatura ativa para incluir o assinaturaId na solicitação
-    const snap = await db.collection('usuarios').doc(uid)
-      .collection('assinaturas')
-      .where('status', '==', 'ativa')
-      .limit(1).get();
-
-    if (snap.empty) {
-      if (feedback) feedback.innerHTML = `<span style="color:#ef4444">❌ Nenhuma assinatura ativa encontrada.</span>`;
-      return;
-    }
-
-    const assinaturaId = snap.docs[0].id;
-
-    await db.collection('usuarios').doc(uid).collection('solicitacoes').add({
-      tipo:              'solicitar_link_acesso',
-      descricao:         descricao || 'Solicitação de novo link de acesso ao app.',
-      status:            'aberta',
-      assinaturaId,
-      data_solicitacao:  new Date().toISOString(),
-    });
-
-    await db.collection('admin_contadores').doc('pendencias').set(
-      { solicitacoes: firebase.firestore.FieldValue.increment(1) },
-      { merge: true }
-    );
-
-    if (feedback) feedback.innerHTML = `<span style="color:#22c55e">✅ Solicitação enviada! Nossa equipe enviará o link em breve.</span>`;
-    document.getElementById('mensagem-suporte').value = '';
-    carregarHistoricoSolicitacoes(uid);
-
-  } catch (err) {
-    console.error('[link-acesso-suporte]', err);
-    if (feedback) feedback.innerHTML = `<span style="color:#ef4444">❌ Erro ao enviar. Tente novamente.</span>`;
-  }
-}
-
 // ─── RENDERIZAÇÃO DO MODAL ────────────────────────────────────────────────────
 function _abrirModalConfirmacaoCancelamento(dados) {
   _fecharModalCancelamento();
@@ -605,8 +604,8 @@ function filtrarSolicitacoes(status) {
   document.querySelectorAll('#filtros-solicitacoes button').forEach(btn => {
     btn.classList.toggle('ativo', btn.dataset.filter === status);
   });
-  const usuario = JSON.parse(localStorage.getItem('usuarioLogado'));
-  carregarHistoricoSolicitacoes(usuario.id);
+  const usuario = _usuarioSessao();
+  if (usuario) carregarHistoricoSolicitacoes(usuario.id);
 }
 
 function linkify(texto) {

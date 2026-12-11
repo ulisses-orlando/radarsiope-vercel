@@ -25,20 +25,16 @@
   // ---------- helpers para uid ----------
   function getUidFromLocalStorage() {
     try {
-      const raw = localStorage.getItem('usuarioLogado');
+      const raw = localStorage.getItem('rs_pwa_session');
       if (!raw) return null;
       const obj = JSON.parse(raw);
-      return obj.uid || obj.usuarioId || obj.id || null;
+      return obj.uid || null;
     } catch (e) { return null; }
   }
 
   async function getCurrentUid() {
-    try {
-      if (firebaseGlobal && firebaseGlobal.auth && firebaseGlobal.auth().currentUser) {
-        const u = firebaseGlobal.auth().currentUser;
-        if (u && u.uid) return u.uid;
-      }
-    } catch (e) { /* ignore */ }
+    // Identidade = sessão do app (rs_pwa_session). Não usa o usuário do Firebase Auth,
+    // que pode ser o de um admin logado no mesmo navegador.
     return getUidFromLocalStorage();
   }
 
@@ -213,68 +209,6 @@
       console.error('carregarPerfil erro:', err);
     }
   }
-
-  // ---------- salvar perfil ----------
-  async function salvarPerfil() {
-    const uid = await getCurrentUid();
-    if (!uid) return;
-
-    // coletar dados básicos
-    const nome = (document.getElementById('perfil-nome')?.value || '').trim();
-    const email = (document.getElementById('perfil-email')?.value || '').trim();
-    const telefone = (document.getElementById('perfil-telefone')?.value || '').trim();
-    const preferencia = document.getElementById('perfil-preferencia')?.value || null;
-    const tipoPerfil = document.getElementById('perfil-perfil')?.value || null;
-
-    // coletar UF/Município via validarUfMunicipio (retornada por inserirCamposUfMunicipio)
-    let dadosUf = null;
-    try {
-      if (typeof window.validarUfMunicipio === 'function') {
-        dadosUf = window.validarUfMunicipio();
-      } else {
-        // fallback: tentar ler selects diretamente
-        const uf = document.getElementById('uf') || document.getElementById('perfil-uf');
-        const mun = document.getElementById('municipio') || document.getElementById('perfil-municipio');
-        if (uf && mun) {
-          dadosUf = {
-            cod_uf: uf.value || null,
-            cod_municipio: mun.value || null,
-            nome_municipio: mun.options[mun.selectedIndex]?.textContent || null
-          };
-        }
-      }
-    } catch (e) {
-      console.warn('salvarPerfil: erro ao validar UF/Município', e);
-    }
-
-    const payload = {
-      nome: nome || null,
-      nome_lowercase: nome ? nome.toLowerCase() : null,
-      email: email || null,
-      telefone: telefone || null,
-      preferencia_contato: preferencia,
-      tipo_perfil: tipoPerfil,
-      atualizado_em: (firebaseGlobal && firebaseGlobal.firestore && firebaseGlobal.firestore.Timestamp) ? firebaseGlobal.firestore.Timestamp.now() : new Date()
-    };
-
-    if (dadosUf && dadosUf.cod_uf) payload.cod_uf = dadosUf.cod_uf;
-    if (dadosUf && dadosUf.cod_municipio) payload.cod_municipio = dadosUf.cod_municipio;
-    if (dadosUf && dadosUf.nome_municipio) payload.nome_municipio = dadosUf.nome_municipio;
-
-    try {
-      await db.collection('usuarios').doc(uid).set(payload, { merge: true });
-      const status = document.getElementById('perfil-status');
-      if (status) { status.textContent = 'Perfil salvo com sucesso.'; status.style.color = 'green'; setTimeout(()=>status.textContent='',3000); }
-    } catch (e) {
-      console.error('Erro ao salvar perfil:', e);
-      const status = document.getElementById('perfil-status');
-      if (status) { status.textContent = 'Erro ao salvar perfil.'; status.style.color = 'red'; }
-    }
-  }
-
-  // ---------- listeners e inicialização ----------
-  const salvarBtn = document.getElementById('perfil-salvar');
-  if (salvarBtn) salvarBtn.addEventListener('click', salvarPerfil);
 
   // garantir container e fallback visual (se functions.js não estiver presente)
   const container = document.getElementById('perfil-uf-municipio');

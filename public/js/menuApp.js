@@ -418,19 +418,15 @@
 
         _abrirModalDesempenho();
       });
-    // 👤 Minha Área — abre modal com iframe
+    // 👤 Minha Área — valida a sessão e abre o painel (sem senha)
     document.getElementById('rs-menu-area')
-      ?.addEventListener('click', () => {
+      ?.addEventListener('click', async () => {
         _fecharMenu();
+        if (typeof window._checarSessaoCritica === 'function') {
+          if (!(await window._checarSessaoCritica())) return;
+        }
         _abrirModalLogin();
       });
-
-        // 👤 Minha Área — abre modal com iframe
-      document.getElementById('rs-menu-area')
-        ?.addEventListener('click', () => {
-          _fecharMenu();
-          _abrirModalLogin();
-        });
 
     // 🎓 Academia Adesão — abre modal de convite (forçado)
     document.getElementById('rs-menu-academia-adesao')
@@ -568,15 +564,13 @@
       backdrop-filter: blur(3px);
       animation: rsFadeIn .2s ease;
     `;
-      const _emailParam = window._radarUser?.email
-        ? '?email=' + encodeURIComponent(window._radarUser.email) : '';
       modal.innerHTML = `
       <style>
         @keyframes rsFadeIn { from { opacity:0 } to { opacity:1 } }
         @keyframes rsSlideUp { from { opacity:0; transform:translateY(20px) } to { opacity:1; transform:translateY(0) } }
         #rs-login-iframe-wrap {
           background: #fff; border-radius: 16px;
-          width: min(420px, 94vw); height: min(520px, 90vh);
+          width: min(700px, 96vw); height: min(700px, 92vh);
           position: relative; overflow: hidden;
           box-shadow: 0 8px 40px rgba(0,0,0,.4);
           animation: rsSlideUp .25s ease;
@@ -593,8 +587,7 @@
         #rs-login-fechar:hover { background: rgba(0,0,0,.3); }
       </style>
       <div id="rs-login-iframe-wrap">
-        <button id="rs-login-fechar" onclick="window._rsFecharLogin()">×</button>
-        <iframe id="rs-login-iframe" src="/login.html${_emailParam}" title="Minha Área"></iframe>
+        <iframe id="rs-login-iframe" src="/painel.html" title="Minha Área"></iframe>
       </div>`;
 
       modal.addEventListener('click', e => {
@@ -709,22 +702,19 @@
 
   // ── Recebe mensagens do iframe de login ──────────────────────────────────────
   window.addEventListener('message', function (e) {
-    // Botão "← Voltar ao app" dentro do iframe
+    // Só aceita mensagens do próprio domínio do app (painel dentro do iframe)
+    if (e.origin !== window.location.origin) return;
+
+    // Botão "← Voltar ao app" dentro do painel
     if (e.data?.tipo === 'rs:fecharModal') {
       _fecharModalLogin();
       return;
     }
 
-    // Login concluído: navega o iframe para painel.html
-    if (e.data?.tipo === 'rs:loginSucesso') {
-      const destino = e.data?.destino || 'painel.html';
-      const iframe = document.getElementById('rs-login-iframe');
-      const wrap = document.getElementById('rs-login-iframe-wrap');
-      if (wrap) {
-        wrap.style.width = 'min(700px, 96vw)';
-        wrap.style.height = 'min(700px, 92vh)';
-      }
-      if (iframe) iframe.src = '/' + destino;
+    // Painel não achou sessão válida: fecha o modal e revalida no app
+    if (e.data?.tipo === 'rs:sessaoInvalida') {
+      _fecharModalLogin();
+      if (typeof window._checarSessaoCritica === 'function') window._checarSessaoCritica();
       return;
     }
   });
