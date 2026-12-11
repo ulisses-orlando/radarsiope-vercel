@@ -795,12 +795,12 @@ function _renderCardNovoLink(uid, assinaturaId) {
         </div>
       </div>
       <div class="card-link-rodape">
-        <span class="card-link-badge" id="link-acesso-status" style="display:none"></span>
         <button class="btn-gerar-link" id="btn-gerar-link"
           onclick="gerarNovoLinkAcesso('${uid}', '${assinaturaId}')">
           📧 Reenviar link por e-mail
         </button>
       </div>
+      <span class="card-link-badge" id="link-acesso-status" style="display:none"></span>
     </div>`;
 }
 
@@ -809,7 +809,7 @@ async function gerarNovoLinkAcesso(uid, assinaturaId) {
   const status = document.getElementById('link-acesso-status');
   const _status = (texto, erro) => {
     if (!status) return;
-    status.style.display = 'inline-block';
+    status.style.display = 'block';
     status.style.color = erro ? '#b91c1c' : '';
     status.textContent = texto;
   };
