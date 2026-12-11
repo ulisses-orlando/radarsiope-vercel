@@ -1158,14 +1158,8 @@
       </div>
       <div class="header-actions">
         <div id="nome-usuario" aria-live="polite">Usuário</div>
-        <!-- Botão voltar ao app — só visível quando em iframe -->
-        <button id="btn-voltar-app" onclick="window.parent.postMessage({tipo:'rs:fecharModal'},'*')" style="display:none;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.2);
-                 color:#fff;border-radius:6px;padding:5px 10px;font-size:12px;
-                 cursor:pointer;font-weight:600">
-          ← App
-        </button>
         <button id="menu-toggle" class="menu-toggle" aria-expanded="false" aria-controls="main-nav">☰ Central</button>
-        <button id="btn-logout" class="btn-logout">⏏ Sair</button>
+        <button id="btn-logout" class="btn-logout">← Voltar ao app</button>
       </div>
     </div>
   </header>
@@ -1213,7 +1207,6 @@
             <option value="treinamento">Treinamento</option>
             <option value="consultoria">Consultoria</option>
             <option value="newsletters">Newsletters</option>
-            <option value="solicitar_link_acesso">Solicitar novo link de acesso ao app</option>
             <option value="cancelamento">Solicitar cancelamento de assinatura</option>
             <option value="outros">Outros</option>
           </select>
@@ -1246,6 +1239,7 @@
         <div class="card" style="background:var(--card2);border:1px solid var(--border);
           border-radius:var(--radius);padding:16px">
           <form id="perfil-form" autocomplete="off" novalidate>
+            <fieldset disabled style="border:0;margin:0;padding:0;min-width:0">
             <div style="display:flex;flex-direction:column;gap:10px;max-width:640px">
               <div class="form-row">
                 <label for="perfil-cpf">CPF</label>
@@ -1289,11 +1283,11 @@
                 <label>Interesses</label>
                 <div id="perfil-interesses" style="margin-top:4px"></div>
               </div>
-              <div class="actions">
-                <button id="perfil-salvar" type="button" class="btn-primary">Salvar</button>
-                <div id="perfil-status" style="color:var(--muted);font-size:13px"></div>
-              </div>
+              <p style="color:var(--muted);font-size:13px;margin:4px 0 0">
+                Para alterar algum dado, abra uma solicitação na aba Suporte (tipo "Outros").
+              </p>
             </div>
+            </fieldset>
           </form>
         </div>
       </section>
@@ -1376,10 +1370,13 @@
         const initial = hash && document.getElementById(hash) ? hash : 'bloco-assinaturas';
         showSection(initial, false);
 
-        /* Logout */
+        /* Voltar ao app */
         document.getElementById('btn-logout').addEventListener('click', () => {
-          localStorage.removeItem('usuarioLogado');
-          window.location.href = 'login.html';
+          if (window.self !== window.top) {
+            window.parent.postMessage({ tipo: 'rs:fecharModal' }, window.location.origin);
+          } else {
+            window.location.href = '/verNewsletterComToken.html';
+          }
         });
       });
 
@@ -1405,13 +1402,6 @@
   <script src="js/functions.js"></script>
   <script src="js/perfil.js"></script>
   <script src="js/painel.js"></script>
-  <script>
-    // Se estiver em iframe (aberto pelo app), mostra botão "← App"
-    if (window.self !== window.top) {
-      const btn = document.getElementById('btn-voltar-app');
-      if (btn) btn.style.display = 'inline-block';
-    }
-  </script>
 </body>
 
 </html>
