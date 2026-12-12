@@ -277,7 +277,6 @@ async function abrirModalEditarUsuario(id) {
 
   body.appendChild(generateTextField('nome', d.nome));
   body.appendChild(generateTextField('email', d.email));
-  body.appendChild(generatePasswordField('senha', d.senha)); // 🔐 novo campo
   body.appendChild(generateDomainSelect('tipo_perfil', ['secretario', 'tecnico', 'contador', 'pesquisador', 'cacs', 'cidadao'], d.tipo_perfil));
   const validarLocalizacao = await inserirCamposUfMunicipio(body, d.cod_uf, d.cod_municipio);
   body.appendChild(generateBooleanSelect('ativo', d.ativo));

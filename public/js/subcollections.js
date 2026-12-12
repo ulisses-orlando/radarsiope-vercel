@@ -113,24 +113,6 @@ function generateDateInput(name, dateVal) {
   return wrap;
 }
 
-
-function generatePasswordField(fieldName, value = "") {
-  const wrapper = document.createElement("div");
-  wrapper.className = "field";
-
-  const label = document.createElement("label");
-  label.innerText = "Senha";
-  wrapper.appendChild(label);
-
-  const input = document.createElement("input");
-  input.type = "password";
-  input.value = value || "";
-  input.dataset.fieldName = fieldName;
-  wrapper.appendChild(input);
-
-  return wrapper;
-}
-
 /* ====================
    CONFIRMAÇÃO GENÉRICA
    ==================== */
