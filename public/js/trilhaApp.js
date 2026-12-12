@@ -41,6 +41,14 @@
   let _todasEdicoesCacheTs = 0;
   const CACHE_TTL_MS = 60 * 1000;
 
+  // Estado da Trilha 2.0 (modo duplo + filtros)
+  const _trilhaState = {
+    modo: 'trilha',          // 'trilha' | 'lista'
+    filtroLidas: 'todas',    // 'todas' | 'nao_lidas' | 'lidas' | 'favoritas'
+    termoBusca: '',
+    niveisAbertos: {},       // { [nivel]: boolean } — colapsáveis no modo lista
+  };
+
   function init() {
     _injetarCSS();
     window.addEventListener('rs:abrirTrilha', _abrir);
@@ -241,16 +249,34 @@
       header.innerHTML =
         '<button class="rs-trilha-btn-voltar" type="button"><span>←</span><span>Voltar</span></button>' +
         '<h1 class="rs-trilha-titulo">Minha Trilha</h1>' +
-        '<button class="rs-trilha-btn-radarTeca" type="button">📚 Ver por tipo</button>';
+        '<div style="display:flex;gap:6px">' +
+          '<button class="rs-trilha-modo-btn rs-trilha-modo-ativo" data-modo="trilha" type="button" ' +
+            'style="padding:6px 12px;background:var(--azul,#0A3D62);color:#fff;border:none;border-radius:6px;font-size:11px;font-weight:700;cursor:pointer">🗺️ Trilha</button>' +
+          '<button class="rs-trilha-modo-btn" data-modo="lista" type="button" ' +
+            'style="padding:6px 12px;background:transparent;color:var(--rs-muted,#94a3b8);border:1px solid var(--rs-borda,#334155);border-radius:6px;font-size:11px;font-weight:700;cursor:pointer">📋 Lista</button>' +
+        '</div>';
       const container = document.createElement('div');
       container.id = 'rs-trilha-container';
       _painel.appendChild(header);
       _painel.appendChild(container);
       document.body.appendChild(_painel);
       header.querySelector('.rs-trilha-btn-voltar').addEventListener('click', _fechar);
-      header.querySelector('.rs-trilha-btn-radarTeca').addEventListener('click', function () {
-        _fechar();
-        window.dispatchEvent(new CustomEvent('rs:abrirEdicoes'));
+      // Toggle de modo (Trilha ↔ Lista)
+      header.querySelectorAll('.rs-trilha-modo-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          _trilhaState.modo = this.dataset.modo;
+          header.querySelectorAll('.rs-trilha-modo-btn').forEach(function (b) {
+            b.classList.remove('rs-trilha-modo-ativo');
+            b.style.background = 'transparent';
+            b.style.color = 'var(--rs-muted,#94a3b8)';
+            b.style.border = '1px solid var(--rs-borda,#334155)';
+          });
+          this.classList.add('rs-trilha-modo-ativo');
+          this.style.background = 'var(--azul,#0A3D62)';
+          this.style.color = '#fff';
+          this.style.border = '1px solid var(--azul,#0A3D62)';
+          _renderizarConteudo(sessao);
+        });
       });
     } else {
       _painel.style.display = 'flex';
@@ -270,35 +296,24 @@
         return;
       }
       const todas = await _buscarTodasEdicoes();
-      let html = '';
-      for (const tipo of tiposInclusos) {
-        const edicoes = _filtrarPorTipo(todas, tipo.id);
-        html += _renderizarTipo(tipo, edicoes, dataAtivacao);
+
+      if (_trilhaState.modo === 'trilha') {
+        // ═══════ MODO TRILHA (atual) ═══════
+        let html = '';
+        for (const tipo of tiposInclusos) {
+          const edicoes = _filtrarPorTipo(todas, tipo.id);
+          html += _renderizarTipo(tipo, edicoes, dataAtivacao);
+        }
+        const extras = _filtrarExtras(todas);
+        if (extras.length) html += _renderizarExtras(extras);
+        container.innerHTML = html;
+        _bindTrilhaListeners(container, sessao.uid);
+
+      } else {
+        // ═══════ MODO LISTA (novo) ═══════
+        container.innerHTML = _renderizarLista(todas, tiposInclusos, dataAtivacao, sessao.uid);
+        _bindListaListeners(container, sessao.uid);
       }
-      const extras = _filtrarExtras(todas);
-      if (extras.length) html += _renderizarExtras(extras);
-      container.innerHTML = html;
-      // Clique no card → abre a edição (cards bloqueados não clicam)
-      container.querySelectorAll('.rs-trilha-edicao-card:not(.bloqueado)').forEach(function (card) {
-        card.addEventListener('click', function () {
-          const nid = card.dataset.nid;
-          if (nid && typeof window.navegarParaEdicao === 'function') {
-            _fechar();
-            window.navegarParaEdicao(nid);
-          }
-        });
-      });
-      // Botão "Ver resumo" → expansão inline (navegação não dispara)
-      container.querySelectorAll('.rs-trilha-btn-resumo').forEach(function (btn) {
-        btn.addEventListener('click', function (ev) {
-          ev.stopPropagation();
-          const box = btn.parentElement.querySelector('.rs-trilha-resumo-box');
-          if (!box) return;
-          const aberto = box.classList.toggle('aberto');
-          btn.classList.toggle('aberto', aberto);
-          btn.querySelector('.txt').textContent = aberto ? 'Fechar resumo' : 'Ver resumo';
-        });
-      });
     } catch (err) {
       console.error('[Trilha] Erro ao renderizar:', err);
       container.innerHTML = '<div class="rs-trilha-erro"><div style="font-size:40px;margin-bottom:16px">❌</div><div>Erro ao carregar a trilha.</div><div style="font-size:12px;margin-top:8px;opacity:0.7">' + _esc(err.message) + '</div></div>';
@@ -366,6 +381,22 @@
     const agora = new Date();
     const diffMs = agora.getTime() - base.getTime();
     return Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
+  }
+
+  // Dias totais de assinatura (fração considerada)
+  function _diasDeAssinatura(dataAtivacao) {
+    const base = _dataBase(dataAtivacao);
+    if (!base || isNaN(base.getTime())) return 0;
+    const agora = new Date();
+    const diffMs = agora.getTime() - base.getTime();
+    return Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
+  }
+
+  // Dias decorridos no nível atual (travado entre 0 e DURACAO_NIVEL_DIAS)
+  function _diasNoNivel(nivel, dataAtivacao) {
+    const diasTotais = _diasDeAssinatura(dataAtivacao);
+    const diasNoNivelAtual = diasTotais - (nivel - 1) * DURACAO_NIVEL_DIAS;
+    return Math.max(0, Math.min(DURACAO_NIVEL_DIAS, diasNoNivelAtual));
   }
 
   // Dias decorridos no nível atual (travado entre 0 e DURACAO_NIVEL_DIAS)
@@ -568,6 +599,230 @@
       return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[m];
     });
   }
+
+  // ═══════════════════════════════════════════════════════════════
+  // TRILHA 2.0 — MODO LISTA (Biblioteca)
+  // ═══════════════════════════════════════════════════════════════
+
+  // Bind de listeners para o modo Trilha (atual)
+  function _bindTrilhaListeners(container, uid) {
+    container.querySelectorAll('.rs-trilha-edicao-card:not(.bloqueado)').forEach(function (card) {
+      card.addEventListener('click', function () {
+        const nid = card.dataset.nid;
+        if (nid && typeof window.navegarParaEdicao === 'function') {
+          _fechar();
+          window.navegarParaEdicao(nid);
+        }
+      });
+    });
+    container.querySelectorAll('.rs-trilha-btn-resumo').forEach(function (btn) {
+      btn.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        const box = btn.parentElement.querySelector('.rs-trilha-resumo-box');
+        if (!box) return;
+        const aberto = box.classList.toggle('aberto');
+        btn.classList.toggle('aberto', aberto);
+        btn.querySelector('.txt').textContent = aberto ? 'Fechar resumo' : 'Ver resumo';
+      });
+    });
+  }
+
+  // Helpers de favoritos e lidas (mesmas chaves do drawer)
+  function _getLidasKey(uid) { return 'rs_lidas_' + (uid || 'anon'); }
+  function _getLidas(uid) {
+    try { return JSON.parse(localStorage.getItem(_getLidasKey(uid)) || '{}'); }
+    catch { return {}; }
+  }
+  function _getFavoritasKey(uid) { return 'rs_favs_' + (uid || 'anon'); }
+  function _getFavoritas(uid) {
+    try { return JSON.parse(localStorage.getItem(_getFavoritasKey(uid)) || '{}'); }
+    catch { return {}; }
+  }
+  function _toggleFavorito(uid, nid) {
+    const favs = _getFavoritas(uid);
+    if (favs[nid]) delete favs[nid];
+    else favs[nid] = { ts: Date.now() };
+    try { localStorage.setItem(_getFavoritasKey(uid), JSON.stringify(favs)); } catch {}
+  }
+  function _toggleLida(uid, nid) {
+    const lidas = _getLidas(uid);
+    if (lidas[nid]) delete lidas[nid];
+    else lidas[nid] = { ts: Date.now(), manual: true };
+    try { localStorage.setItem(_getLidasKey(uid), JSON.stringify(lidas)); } catch {}
+  }
+
+  // Renderização do modo Lista (novo)
+  function _renderizarLista(todas, tiposInclusos, dataAtivacao, uid) {
+    // Agrupa todas as edições por nível (independente de tipo)
+    const edicoesPorNivel = {};
+    tiposInclusos.forEach(function (tipo) {
+      const eds = _filtrarPorTipo(todas, tipo.id);
+      eds.forEach(function (ed) {
+        const nv = _nivelDaEdicao(ed);
+        if (!edicoesPorNivel[nv]) edicoesPorNivel[nv] = [];
+        edicoesPorNivel[nv].push(ed);
+      });
+    });
+
+    const niveisOrdenados = Object.keys(edicoesPorNivel).map(Number).sort(function (a, b) { return a - b; });
+    const lidas = _getLidas(uid);
+    const favoritas = _getFavoritas(uid);
+
+    let html = '<div style="padding:16px">';
+
+    // Busca
+    html += '<div style="margin-bottom:16px">' +
+      '<input type="text" id="trilha-busca" placeholder="🔍 Buscar por título..." value="' + _esc(_trilhaState.termoBusca) + '" ' +
+      'style="width:100%;padding:10px 14px;background:var(--rs-card2,#162032);border:1px solid var(--rs-borda,#334155);' +
+      'border-radius:8px;color:var(--rs-text,#f1f5f9);font-size:13px;outline:none" />' +
+    '</div>';
+
+    // Filtros
+    const filtros = [
+      { key: 'todas', label: 'Todas' },
+      { key: 'nao_lidas', label: 'Não lidas' },
+      { key: 'lidas', label: 'Lidas' },
+      { key: 'favoritas', label: 'Favoritas' },
+    ];
+    html += '<div style="display:flex;gap:6px;margin-bottom:20px;flex-wrap:wrap">';
+    filtros.forEach(function (f) {
+      const ativo = _trilhaState.filtroLidas === f.key;
+      html += '<button class="trilha-filtro-btn" data-filtro="' + f.key + '" type="button" ' +
+        'style="flex:1;min-width:80px;padding:8px;background:' + (ativo ? 'var(--azul,#0A3D62)' : 'var(--rs-card2,#162032)') + ';' +
+        'color:' + (ativo ? '#fff' : 'var(--rs-muted,#94a3b8)') + ';border:1px solid ' + (ativo ? 'var(--azul,#0A3D62)' : 'var(--rs-borda,#334155)') + ';' +
+        'border-radius:6px;font-size:11px;font-weight:700;cursor:pointer">' + f.label + '</button>';
+    });
+    html += '</div>';
+
+    // Lista por nível
+    niveisOrdenados.forEach(function (nv) {
+      let eds = edicoesPorNivel[nv];
+      const aberto = _nivelLiberado(nv, dataAtivacao);
+
+      // Aplica filtros
+      eds = eds.filter(function (ed) {
+        if (_trilhaState.termoBusca) {
+          const termo = _trilhaState.termoBusca.toLowerCase();
+          const titulo = (ed.titulo || '').toLowerCase();
+          const numero = String(ed.numero || '');
+          if (!titulo.includes(termo) && !numero.includes(termo)) return false;
+        }
+        if (_trilhaState.filtroLidas === 'lidas' && !lidas[ed.id]) return false;
+        if (_trilhaState.filtroLidas === 'nao_lidas' && lidas[ed.id]) return false;
+        if (_trilhaState.filtroLidas === 'favoritas' && !favoritas[ed.id]) return false;
+        return true;
+      });
+
+      if (eds.length === 0) return;
+
+      const nivelAberto = _trilhaState.niveisAbertos[nv] !== false; // padrão: aberto
+      html += '<div style="margin-bottom:16px">';
+      html += '<div class="trilha-nivel-header" data-nivel="' + nv + '" style="display:flex;align-items:center;gap:8px;padding:12px;' +
+        'background:var(--rs-card,#1e293b);border:1px solid var(--rs-borda,#334155);border-radius:8px;cursor:pointer">' +
+        '<span style="font-size:14px">' + (nivelAberto ? '▾' : '▸') + '</span>' +
+        '<span style="flex:1;font-size:13px;font-weight:700;color:var(--rs-text,#f1f5f9)">Nível ' + nv + '</span>' +
+        '<span style="font-size:11px;color:var(--rs-muted,#94a3b8)">' + eds.length + ' edição' + (eds.length > 1 ? 's' : '') + '</span>' +
+        (!aberto ? '<span style="font-size:10px;padding:2px 6px;background:rgba(100,116,139,0.18);color:var(--rs-muted,#94a3b8);border-radius:4px">🔒 Bloqueado</span>' : '') +
+      '</div>';
+
+      if (nivelAberto) {
+        html += '<div style="margin-top:8px">';
+        eds.forEach(function (ed) {
+          const lida = !!lidas[ed.id];
+          const favorita = !!favoritas[ed.id];
+          const numero = ed.numero || '';
+          const titulo = ed.titulo || ('Conteúdo ' + numero);
+          const data = ed.data_publicacao ? new Date(ed.data_publicacao.toDate ? ed.data_publicacao.toDate() : ed.data_publicacao).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' }) : '';
+          const extra = String(ed.formato).toLowerCase() === 'extra';
+
+          html += '<div class="trilha-edicao-item" data-nid="' + _esc(ed.id) + '" style="display:flex;align-items:center;gap:10px;padding:12px;' +
+            'background:var(--rs-card2,#162032);border:1px solid var(--rs-borda,#334155);border-radius:8px;margin-bottom:6px;cursor:pointer;transition:all .15s">' +
+            '<span class="trilha-lida-dot" data-nid="' + _esc(ed.id) + '" style="width:8px;height:8px;border-radius:50%;background:' + (lida ? 'transparent' : 'var(--azul,#3b82f6)') + ';border:1.5px solid var(--azul,#3b82f6);flex-shrink:0;cursor:pointer" title="' + (lida ? 'Marcar como não lida' : 'Marcar como lida') + '"></span>' +
+            '<div style="flex:1;min-width:0">' +
+              '<div style="font-size:13px;font-weight:600;color:var(--rs-text,#f1f5f9);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + _esc(titulo) + '</div>' +
+              '<div style="font-size:11px;color:var(--rs-muted,#94a3b8);margin-top:2px">' + data + ' · Ed. ' + _esc(String(numero).padStart(3, '0')) + (extra ? ' <span style="font-size:9px;font-weight:700;color:#d97706;background:rgba(245,158,11,0.15);padding:1px 5px;border-radius:4px;margin-left:4px">⚡ EXTRA</span>' : '') + '</div>' +
+            '</div>' +
+            '<button class="trilha-fav-btn" data-nid="' + _esc(ed.id) + '" type="button" style="background:none;border:none;font-size:16px;cursor:pointer;color:' + (favorita ? '#facc15' : 'var(--rs-muted,#94a3b8)') + ';padding:4px" title="' + (favorita ? 'Remover dos favoritos' : 'Favoritar edição') + '">' + (favorita ? '★' : '☆') + '</button>' +
+          '</div>';
+        });
+        html += '</div>';
+      }
+      html += '</div>';
+    });
+
+    html += '</div>';
+    return html;
+  }
+
+  // Bind de listeners para o modo Lista
+  function _bindListaListeners(container, uid) {
+    // Busca
+    const buscaInput = document.getElementById('trilha-busca');
+    if (buscaInput) {
+      buscaInput.addEventListener('input', function () {
+        _trilhaState.termoBusca = this.value;
+        const sessao = JSON.parse(localStorage.getItem('rs_pwa_session') || '{}');
+        _renderizarConteudo(sessao);
+        // Restaura foco após re-render
+        requestAnimationFrame(function () {
+          const novo = document.getElementById('trilha-busca');
+          if (novo) { novo.focus(); novo.setSelectionRange(novo.value.length, novo.value.length); }
+        });
+      });
+    }
+
+    // Filtros
+    container.querySelectorAll('.trilha-filtro-btn').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        _trilhaState.filtroLidas = this.dataset.filtro;
+        const sessao = JSON.parse(localStorage.getItem('rs_pwa_session') || '{}');
+        _renderizarConteudo(sessao);
+      });
+    });
+
+    // Colapsar níveis
+    container.querySelectorAll('.trilha-nivel-header').forEach(function (header) {
+      header.addEventListener('click', function () {
+        const nv = parseInt(this.dataset.nivel);
+        _trilhaState.niveisAbertos[nv] = !_trilhaState.niveisAbertos[nv];
+        const sessao = JSON.parse(localStorage.getItem('rs_pwa_session') || '{}');
+        _renderizarConteudo(sessao);
+      });
+    });
+
+    // Clique na edição (navega)
+    container.querySelectorAll('.trilha-edicao-item').forEach(function (item) {
+      item.addEventListener('click', function (e) {
+        if (e.target.classList.contains('trilha-fav-btn') || e.target.classList.contains('trilha-lida-dot')) return;
+        const nid = this.dataset.nid;
+        if (nid && typeof window.navegarParaEdicao === 'function') {
+          _fechar();
+          window.navegarParaEdicao(nid);
+        }
+      });
+    });
+
+    // Favoritar
+    container.querySelectorAll('.trilha-fav-btn').forEach(function (btn) {
+      btn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        _toggleFavorito(uid, this.dataset.nid);
+        const sessao = JSON.parse(localStorage.getItem('rs_pwa_session') || '{}');
+        _renderizarConteudo(sessao);
+      });
+    });
+
+    // Marcar/desmarcar lida
+    container.querySelectorAll('.trilha-lida-dot').forEach(function (dot) {
+      dot.addEventListener('click', function (e) {
+        e.stopPropagation();
+        _toggleLida(uid, this.dataset.nid);
+        const sessao = JSON.parse(localStorage.getItem('rs_pwa_session') || '{}');
+        _renderizarConteudo(sessao);
+      });
+    });
+  }
+
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', init);
