@@ -88,6 +88,7 @@ function fmtStatus(status) {
     cancelada: { cor: '#ef4444', icone: '❌', label: 'Cancelada' },
     cancelado: { cor: '#ef4444', icone: '❌', label: 'Cancelada' },
     pago: { cor: '#22c55e', icone: '💰', label: 'Pago' },
+    gratuito: { cor: '#22c55e', icone: '🎁', label: 'Gratuito (cupom)' },
     aprovado: { cor: '#22c55e', icone: '💰', label: 'Aprovado' },
     falhou: { cor: '#ef4444', icone: '❌', label: 'Falhou' },
     aberta: { cor: '#3b82f6', icone: '📤', label: 'Aberta' },
@@ -195,7 +196,7 @@ async function carregarAssinaturas(uid) {
                 <div style="display:flex;align-items:center;gap:10px">
                   <span style="font-size:12px">${fmtData(p.data_pagamento)}</span>
                   <span style="font-size:11px;font-weight:700;color:${pst.cor}">${pst.icone} ${pst.label}</span>
-                  <span style="font-size:13px;font-weight:700">${fmtBRL(p.valor_centavos)}</span>
+                  <span style="font-size:13px;font-weight:700">${fmtBRL(p.valor_centavos ?? p.valor_total_centavos)}</span>
                 </div>
               </div>`;
           }).join('');
