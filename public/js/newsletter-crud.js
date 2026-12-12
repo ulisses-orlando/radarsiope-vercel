@@ -310,10 +310,42 @@ async function abrirModalNewsletter(docId = null, isEdit = false) {
   sepWebApp.textContent = '📡 Campos do Web App (verNewsletterComToken)';
   col1.appendChild(sepWebApp);
 
-  const numeroWrap = document.createElement('div');
-  numeroWrap.className = 'field';
-  numeroWrap.innerHTML = `<label style="font-weight:600">Número da edição <span style="font-weight:400;color:#888;font-size:11px"> — usado na URL /edicao/001</span> </label> <input type="text" data-field-name="numero" value="${data.numero || ''}" placeholder="Ex: 001" style="font-family:monospace;letter-spacing:1px">`;
-  col1.appendChild(numeroWrap);
+  // Container flex para Número + Nível na mesma linha
+  const numeroNivelWrap = document.createElement('div');
+  numeroNivelWrap.className = 'field';
+  numeroNivelWrap.style.cssText = 'margin-top:10px;display:flex;gap:12px;align-items:flex-start';
+
+  // Coluna do Número
+  const colNumero = document.createElement('div');
+  colNumero.style.cssText = 'flex:2';
+  colNumero.innerHTML = `
+    <label style="font-weight:600;display:block;margin-bottom:4px">
+      Número da edição
+      <span style="font-weight:400;color:#888;font-size:11px"> — usado na URL /edicao/001</span>
+    </label>
+    <input type="text" data-field-name="numero" value="${data.numero || ''}"
+          placeholder="Ex: 001"
+          style="width:100%;font-family:monospace;letter-spacing:1px;padding:6px 8px;border:1.5px solid #e2e8f0;border-radius:6px;box-sizing:border-box">
+  `;
+
+  // Coluna do Nível (1 a 10)
+  const colNivel = document.createElement('div');
+  colNivel.style.cssText = 'flex:1';
+  colNivel.innerHTML = `
+    <label style="font-weight:600;display:block;margin-bottom:4px">
+      Nível
+      <span style="font-weight:400;color:#888;font-size:11px"> — 1 a 10</span>
+    </label>
+    <input type="number" data-field-name="nivel" min="1" max="10" step="1"
+          value="${data.nivel ?? ''}" placeholder="1-10"
+          style="width:100%;font-family:monospace;font-size:14px;padding:6px 8px;
+                  border:1.5px solid #e2e8f0;border-radius:6px;box-sizing:border-box;
+                  text-align:center;letter-spacing:1px">
+  `;
+
+  numeroNivelWrap.appendChild(colNumero);
+  numeroNivelWrap.appendChild(colNivel);
+  col1.appendChild(numeroNivelWrap);
 
   const formatoWrap = document.createElement('div');
   formatoWrap.className = 'field';
@@ -927,6 +959,16 @@ async function abrirModalNewsletter(docId = null, isEdit = false) {
     setField('edicao', m.edicao);
     setField('resumo', m.resumo);
     if (m.numero) setField('numero', String(m.numero).padStart(3, '0'));
+
+    if (m.nivel !== undefined && m.nivel !== null) {
+      const nivelNum = parseInt(m.nivel, 10);
+      if (!isNaN(nivelNum) && nivelNum >= 1 && nivelNum <= 10) {
+        setField('nivel', nivelNum);
+      } else {
+        avisos.push(`Nível inválido no JSON (${m.nivel}) — deve ser entre 1 e 10.`);
+      }
+    }
+
     if (m.titulo && String(m.titulo).length > 80)
       avisos.push('Título com ' + String(m.titulo).length + ' caracteres (máx. 80).');
     if (m.resumo && String(m.resumo).length > 200)

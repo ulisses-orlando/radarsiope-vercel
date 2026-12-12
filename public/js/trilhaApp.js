@@ -1,16 +1,22 @@
 /* ==========================================================================
    trilhaApp.js — Módulo de Trilha de Edições (Jornada do Assinante)
-   v3 — Correções definitivas:
-   - 1 ÚNICA query (enviada + data_publicacao DESC) → elimina erro de índice
-   - Filtro em memória por tipo e agrupamento por numero (001-012, etc.)
-   - Respeita o tema ativo (variáveis CSS do app)
-   - Função _esc corrigida
+   v4 — Liberação por NÍVEL (3 meses por nível, calendário de 1 ano):
+   - Cada nível libera INTEIRO: assinante vê e lê todas as edições do nível
+     em que está. Nível 2 abre no 1º dia do 4º mês, nível 3 no 7º, etc.
+   - Quantidade de edições por nível é variável (campo `nivel` na newsletter).
+   - Fallback: newsletters sem `nivel` são agrupadas por faixa de 12 na
+     numeração (legado).
+   - Barra de progresso = TEMPO decorrido no nível (não mais por edição).
+   - Card de edição com botão "Ver resumo" (expansão inline, funciona em
+     desktop e mobile). Campo `resumo` na newsletter.
+   - Extras: sempre visíveis, também com resumo.
+   - 1 única query (enviada + data_publicacao DESC) e quiz-resumo inalterados.
    ========================================================================== */
 (function () {
   'use strict';
 
-  const NOMES_NIVEIS = ['Nível 1', 'Nível 2', 'Nível 3', 'Nível 4'];
-  const EDICOES_POR_MODULO = 12;
+  const DURACAO_NIVEL_MESES = 3;   // cada nível dura 3 meses de assinatura
+  const EDICOES_POR_MODULO_FALLBACK = 12; // só para newsletters legado sem `nivel`
 
   const ICONE_POR_TIPO = {
     'Fundeb': '⚖️',
@@ -103,12 +109,16 @@
         border: 1px solid var(--rs-borda, rgba(255,255,255,0.08));
         border-radius: 12px; padding: 16px; margin-bottom: 16px;
       }
+      .rs-trilha-modulo.bloqueado { opacity: 0.75; }
       .rs-trilha-modulo-header {
         display: flex; justify-content: space-between; align-items: center;
         margin-bottom: 12px; flex-wrap: wrap; gap: 8px;
       }
       .rs-trilha-modulo-titulo {
         font-size: 14px; font-weight: 700; color: var(--rs-text, #f1f5f9); margin: 0;
+      }
+      .rs-trilha-modulo-sub {
+        font-size: 11px; color: var(--rs-muted, #94a3b8); margin-top: 3px;
       }
       .rs-trilha-modulo-status {
         font-size: 11px; font-weight: 600; padding: 3px 8px;
@@ -129,17 +139,18 @@
       .rs-trilha-barra-fill {
         height: 100%; border-radius: 3px; transition: width .3s ease;
       }
-      .rs-trilha-barra-fill.lib { background: linear-gradient(90deg, #3b82f6, #60a5fa); }
+      .rs-trilha-barra-fill.tempo { background: linear-gradient(90deg, #3b82f6, #60a5fa); }
       .rs-trilha-barra-fill.quiz { background: linear-gradient(90deg, #22c55e, #4ade80); }
       .rs-trilha-barra-fill.quiz.completo { background: linear-gradient(90deg, #22c55e, #16a34a); }
       .rs-trilha-edicoes-grid {
-        display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px;
+        display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px;
       }
       .rs-trilha-edicao-card {
         background: var(--rs-card2, rgba(255,255,255,0.04));
         border: 1px solid var(--rs-borda, rgba(255,255,255,0.08));
         border-radius: 8px; padding: 10px;
         cursor: pointer; transition: all .15s; position: relative;
+        display: flex; flex-direction: column;
       }
       .rs-trilha-edicao-card:hover:not(.bloqueado) {
         border-color: var(--azul, #0A3D62); transform: translateY(-2px);
@@ -154,7 +165,24 @@
         -webkit-box-orient: vertical; overflow: hidden;
       }
       .rs-trilha-edicao-badge { position: absolute; top: 6px; right: 6px; font-size: 14px; }
-      .rs-trilha-edicao-data-liberacao { font-size: 10px; color: var(--rs-muted, #94a3b8); margin-top: 4px; }
+      .rs-trilha-btn-resumo {
+        margin-top: 8px; align-self: flex-start;
+        background: none; border: none; padding: 0;
+        font-family: inherit; font-size: 11px; font-weight: 600;
+        color: var(--azul, #3b82f6); cursor: pointer;
+        display: flex; align-items: center; gap: 4px;
+      }
+      .rs-trilha-btn-resumo:hover { color: var(--azul-hover, #60a5fa); }
+      .rs-trilha-btn-resumo .seta { transition: transform .15s ease; font-size: 9px; }
+      .rs-trilha-btn-resumo.aberto .seta { transform: rotate(180deg); }
+      .rs-trilha-resumo-box {
+        display: none; margin-top: 8px;
+        border-top: 1px dashed var(--rs-borda, rgba(255,255,255,0.15));
+        padding-top: 8px;
+        font-size: 12px; line-height: 1.55;
+        color: var(--rs-muted, #cbd5e1);
+      }
+      .rs-trilha-resumo-box.aberto { display: block; animation: rsFadeIn .15s ease; }
       .rs-trilha-extras-section {
         margin-top: 40px; padding-top: 24px;
         border-top: 1px solid var(--rs-borda, rgba(255,255,255,0.08));
@@ -171,7 +199,7 @@
       .rs-trilha-erro { padding: 40px 20px; text-align: center; color: #ef4444; }
       .rs-trilha-vazio { padding: 20px; text-align: center; color: var(--rs-muted, #94a3b8); font-size: 13px; }
       @media (max-width: 640px) {
-        .rs-trilha-edicoes-grid { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
+        .rs-trilha-edicoes-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
         .rs-trilha-titulo { font-size: 14px; }
         .rs-trilha-btn-radarTeca { font-size: 11px; padding: 6px 10px; }
       }
@@ -191,6 +219,8 @@
     }
     try { _quizResumo = await _buscarQuizResumo(sessao.uid); }
     catch (e) { console.warn('[Trilha] Falha ao buscar quiz-resumo-geral:', e); _quizResumo = null; }
+    // Invalida cache para sempre refletir liberações recém-feitas pelo admin
+    _todasEdicoesCache = null;
     _renderizarPainel(sessao);
   }
 
@@ -247,6 +277,7 @@
       const extras = _filtrarExtras(todas);
       if (extras.length) html += _renderizarExtras(extras);
       container.innerHTML = html;
+      // Clique no card → abre a edição (cards bloqueados não clicam)
       container.querySelectorAll('.rs-trilha-edicao-card:not(.bloqueado)').forEach(function (card) {
         card.addEventListener('click', function () {
           const nid = card.dataset.nid;
@@ -254,6 +285,17 @@
             _fechar();
             window.navegarParaEdicao(nid);
           }
+        });
+      });
+      // Botão "Ver resumo" → expansão inline (navegação não dispara)
+      container.querySelectorAll('.rs-trilha-btn-resumo').forEach(function (btn) {
+        btn.addEventListener('click', function (ev) {
+          ev.stopPropagation();
+          const box = btn.parentElement.querySelector('.rs-trilha-resumo-box');
+          if (!box) return;
+          const aberto = box.classList.toggle('aberto');
+          btn.classList.toggle('aberto', aberto);
+          btn.querySelector('.txt').textContent = aberto ? 'Fechar resumo' : 'Ver resumo';
         });
       });
     } catch (err) {
@@ -268,7 +310,6 @@
     }
     if (!window.db) { console.warn('[Trilha] window.db não está disponível'); return []; }
     try {
-      // ✅ ÚNICA QUERY: usa o índice existente (enviada + data_publicacao DESC)
       const snap = await window.db.collection('newsletters')
         .where('enviada', '==', true)
         .orderBy('data_publicacao', 'desc')
@@ -285,7 +326,7 @@
 
   function _filtrarPorTipo(todas, tipoId) {
     return todas.filter(function (ed) {
-      return String(ed.tipo) === String(tipoId) && ed.formato !== 'extra';
+      return String(ed.tipo) === String(tipoId) && String(ed.formato).toLowerCase() !== 'extra';
     });
   }
 
@@ -295,93 +336,171 @@
     });
   }
 
+  /* ---------- Helpers de data (base: data de ativação da assinatura) ---------- */
+
+  function _dataBase(dataAtivacao) {
+    if (!dataAtivacao) return null;
+    if (dataAtivacao instanceof Date) return dataAtivacao;
+    if (dataAtivacao.toDate) return dataAtivacao.toDate(); // Timestamp do Firestore
+    const n = Number(dataAtivacao);
+    return isNaN(n) ? null : new Date(n);
+  }
+
+  // Meses COMPLETOS de assinatura. Regra de aniversário de mês:
+  // ativou em 10/dez → mês 0 até 09/jan, mês 1 a partir de 10/jan.
+  // Nível 2 abre quando meses >= 3 (1º dia do 4º mês de assinatura).
+  function _mesesDeAssinatura(dataAtivacao) {
+    const base = _dataBase(dataAtivacao);
+    if (!base || isNaN(base.getTime())) return 0;
+    const agora = new Date();
+    let meses = (agora.getFullYear() - base.getFullYear()) * 12 + (agora.getMonth() - base.getMonth());
+    if (agora.getDate() < base.getDate()) meses -= 1;
+    return Math.max(0, meses);
+  }
+
+  // Nível de uma edição: campo `nivel` se existir; senão, faixa legada por numeração.
+  function _nivelDaEdicao(ed) {
+    const nv = parseInt(ed.nivel, 10);
+    if (nv && nv > 0) return nv;
+    const numero = parseInt(ed.numero, 10);
+    if (numero && !isNaN(numero)) {
+      return Math.floor((numero - 1) / EDICOES_POR_MODULO_FALLBACK) + 1;
+    }
+    return 1;
+  }
+
+  function _nivelLiberado(nivel, dataAtivacao) {
+    if (!dataAtivacao) return true;
+    return _mesesDeAssinatura(dataAtivacao) >= (nivel - 1) * DURACAO_NIVEL_MESES;
+  }
+
+  function _dataAberturaNivel(nivel, dataAtivacao) {
+    const base = _dataBase(dataAtivacao);
+    if (!base) return null;
+    const d = new Date(base);
+    d.setMonth(d.getMonth() + (nivel - 1) * DURACAO_NIVEL_MESES);
+    return d;
+  }
+
+  /* ---------- Agrupamento e renderização ---------- */
+
   function _renderizarTipo(tipo, edicoes, dataAtivacao) {
-    const modulos = _agruparEmModulosPorNumero(edicoes);
+    const modulos = _agruparPorNivel(edicoes);
     const icone = _iconeDoTipo(tipo);
     let html = '<div class="rs-trilha-tipo-section"><div class="rs-trilha-tipo-header"><span class="rs-trilha-tipo-icone">' + _esc(icone) + '</span><h2 class="rs-trilha-tipo-nome">' + _esc(tipo.nome) + '</h2></div>';
     if (modulos.length === 0) {
       html += '<div class="rs-trilha-vazio">Nenhum conteúdo encontrado para este tipo.</div>';
     } else {
-      modulos.forEach(function (modulo, idx) {
-        html += _renderizarModulo(modulo, idx, dataAtivacao);
+      modulos.forEach(function (mod) {
+        html += _renderizarModulo(mod.nivel, mod.edicoes, dataAtivacao);
       });
     }
     html += '</div>';
     return html;
   }
 
-  function _agruparEmModulosPorNumero(edicoes) {
+  // Agrupa por campo `nivel` (fallback: faixa de 12 na numeração).
+  // Retorna [{ nivel, edicoes }] ordenado pelo número da edição dentro de cada nível.
+  function _agruparPorNivel(edicoes) {
     const mapa = {};
     edicoes.forEach(function (ed) {
-      const n = parseInt(ed.numero, 10);
-      if (!n || isNaN(n)) return;
-      const idx = Math.floor((n - 1) / EDICOES_POR_MODULO);
-      if (!mapa[idx]) mapa[idx] = [];
-      mapa[idx].push(ed);
+      const nv = _nivelDaEdicao(ed);
+      if (!mapa[nv]) mapa[nv] = [];
+      mapa[nv].push(ed);
     });
-    return Object.keys(mapa).map(Number).sort(function (a, b) { return a - b; }).map(function (k) {
-      return mapa[k].sort(function (a, b) {
+    return Object.keys(mapa).map(Number).sort(function (a, b) { return a - b; }).map(function (nv) {
+      const eds = mapa[nv].sort(function (a, b) {
         return (parseInt(a.numero, 10) || 0) - (parseInt(b.numero, 10) || 0);
       });
+      return { nivel: nv, edicoes: eds };
     });
   }
 
-  function _renderizarModulo(edicoes, indice, dataAtivacao) {
-    const nomeNivel = NOMES_NIVEIS[indice] || ('Nível ' + (indice + 1));
+  function _renderizarModulo(nivel, edicoes, dataAtivacao) {
+    const aberto = _nivelLiberado(nivel, dataAtivacao);
+    const mesesAssinatura = _mesesDeAssinatura(dataAtivacao);
+    const mesesNoNivel = Math.max(0, mesesAssinatura - (nivel - 1) * DURACAO_NIVEL_MESES);
+    const pctTempo = Math.min(100, (mesesNoNivel / DURACAO_NIVEL_MESES) * 100);
+
+    // Status: futuro → Aguardando (com data de abertura) | corrente → Em andamento | passado → Completo
+    let classeStatus = 'andamento', labelStatus = 'Em andamento';
+    if (!aberto) {
+      classeStatus = 'aguardando';
+      const dataAbertura = _dataAberturaNivel(nivel, dataAtivacao);
+      labelStatus = dataAbertura
+        ? 'Abre em ' + dataAbertura.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' })
+        : 'Aguardando';
+    } else if (mesesNoNivel >= DURACAO_NIVEL_MESES) {
+      classeStatus = 'completo';
+      labelStatus = 'Completo';
+    }
+
     const primeira = edicoes[0];
     const ultima = edicoes[edicoes.length - 1];
-    const numeroInicio = String(primeira.numero || (indice * EDICOES_POR_MODULO + 1)).padStart(3, '0');
-    const numeroFim = String(ultima.numero || ((indice + 1) * EDICOES_POR_MODULO)).padStart(3, '0');
-    const estado = _calcularEstadoModulo(edicoes, dataAtivacao);
-    const quizzesInfo = _calcularQuizzesModulo(edicoes, dataAtivacao);
-    const pctLib = edicoes.length > 0 ? (estado.liberadas / edicoes.length) * 100 : 0;
+    const nEdicoes = edicoes.length;
+    const numeros = (primeira.numero && ultima.numero)
+      ? ' · Conteúdos ' + String(primeira.numero).padStart(3, '0') + '–' + String(ultima.numero).padStart(3, '0')
+      : '';
 
-    let html = '<div class="rs-trilha-modulo"><div class="rs-trilha-modulo-header"><h3 class="rs-trilha-modulo-titulo">' + _esc(nomeNivel) + ' · Conteúdo ' + _esc(numeroInicio) + ' de ' + _esc(numeroFim) + '</h3><span class="rs-trilha-modulo-status ' + _esc(estado.classe) + '">' + _esc(estado.label) + '</span></div><div class="rs-trilha-barra-wrap"><div class="rs-trilha-barra-label"><span>Liberação</span><span>' + estado.liberadas + '/' + edicoes.length + '</span></div><div class="rs-trilha-barra"><div class="rs-trilha-barra-fill lib" style="width:' + pctLib + '%"></div></div></div>';
+    let html = '<div class="rs-trilha-modulo' + (aberto ? '' : ' bloqueado') + '">';
+    html += '<div class="rs-trilha-modulo-header"><div><h3 class="rs-trilha-modulo-titulo">Nível ' + nivel + '</h3>' +
+      '<div class="rs-trilha-modulo-sub">' + nEdicoes + ' conteúdo' + (nEdicoes > 1 ? 's' : '') + numeros + '</div></div>' +
+      '<span class="rs-trilha-modulo-status ' + _esc(classeStatus) + '">' + _esc(labelStatus) + '</span></div>';
 
+    // Barra 1: TEMPO no nível (3 meses) — aplica-se ao nível corrente e aos passados
+    html += '<div class="rs-trilha-barra-wrap"><div class="rs-trilha-barra-label"><span>⏳ Tempo no nível</span><span>' +
+      Math.min(mesesNoNivel, DURACAO_NIVEL_MESES) + '/' + DURACAO_NIVEL_MESES + ' meses</span></div>' +
+      '<div class="rs-trilha-barra"><div class="rs-trilha-barra-fill tempo" style="width:' + pctTempo + '%"></div></div></div>';
+
+    // Barra 2: quizzes aprovados no nível (só ed. do nível já acessíveis e com quiz ativo)
+    const quizzesInfo = _calcularQuizzesModulo(nivel, edicoes, dataAtivacao);
     if (quizzesInfo.total > 0) {
       const pctQuizzes = (quizzesInfo.aprovados / quizzesInfo.total) * 100;
-      const classeCompleto = quizzesInfo.aprovados === quizzesInfo.total ? 'completo' : '';
-      html += '<div class="rs-trilha-barra-wrap"><div class="rs-trilha-barra-label"><span>🧠 Quizzes</span><span>' + quizzesInfo.aprovados + '/' + quizzesInfo.total + ' aprovados</span></div><div class="rs-trilha-barra"><div class="rs-trilha-barra-fill quiz ' + classeCompleto + '" style="width:' + pctQuizzes + '%"></div></div></div>';
+      const classeQ = quizzesInfo.aprovados === quizzesInfo.total ? 'completo' : '';
+      html += '<div class="rs-trilha-barra-wrap"><div class="rs-trilha-barra-label"><span>🧠 Quizzes</span><span>' +
+        quizzesInfo.aprovados + '/' + quizzesInfo.total + ' aprovados</span></div>' +
+        '<div class="rs-trilha-barra"><div class="rs-trilha-barra-fill quiz ' + classeQ + '" style="width:' + pctQuizzes + '%"></div></div></div>';
     }
 
     html += '<div class="rs-trilha-edicoes-grid">';
     edicoes.forEach(function (ed) {
-      const liberada = _edicaoLiberadaParaAssinante(ed, dataAtivacao);
-      const bloqueado = !liberada;
-      const numero = ed.numero || ed.edicao || '';
+      const liberada = aberto; // nível aberto → todas as edições dele acessíveis
+      const numero = ed.numero || '';
       const titulo = ed.titulo || ('Conteúdo ' + numero);
       let badge = '';
-      let dataLiberacao = '';
-      if (bloqueado) {
-        const dataLib = _calcularDataLiberacao(ed, dataAtivacao);
-        if (dataLib) dataLiberacao = '<div class="rs-trilha-edicao-data-liberacao">Libera em ' + dataLib + '</div>';
+      if (!liberada) {
         badge = '<span class="rs-trilha-edicao-badge">🔒</span>';
       } else if (_quizAprovado(ed.id)) {
         badge = '<span class="rs-trilha-edicao-badge">✅</span>';
       }
-      html += '<div class="rs-trilha-edicao-card ' + (bloqueado ? 'bloqueado' : '') + '" data-nid="' + _esc(ed.id) + '">' + badge + '<div class="rs-trilha-edicao-numero">Conteúdo ' + _esc(numero) + '</div><div class="rs-trilha-edicao-titulo">' + _esc(titulo) + '</div>' + dataLiberacao + '</div>';
+      html += '<div class="rs-trilha-edicao-card ' + (liberada ? '' : 'bloqueado') + '" data-nid="' + _esc(ed.id) + '">' +
+        badge +
+        '<div class="rs-trilha-edicao-numero">Conteúdo ' + _esc(numero) + '</div>' +
+        '<div class="rs-trilha-edicao-titulo">' + _esc(titulo) + '</div>' +
+        _renderizarBotaoResumo(ed) +
+        '</div>';
     });
     html += '</div></div>';
     return html;
   }
 
-  function _calcularEstadoModulo(edicoes, dataAtivacao) {
-    const liberadas = edicoes.filter(function (ed) { return _edicaoLiberadaParaAssinante(ed, dataAtivacao); }).length;
-    const total = edicoes.length;
-    if (liberadas === 0) return { classe: 'aguardando', label: 'Aguardando', liberadas: liberadas };
-    if (liberadas < total) return { classe: 'andamento', label: 'Em andamento', liberadas: liberadas };
-    return { classe: 'completo', label: 'Completo', liberadas: liberadas };
+  function _renderizarBotaoResumo(ed) {
+    const resumo = (ed.resumo || '').toString().trim();
+    if (!resumo) return '';
+    return '<button class="rs-trilha-btn-resumo" type="button"><span class="txt">Ver resumo</span><span class="seta">▼</span></button>' +
+      '<div class="rs-trilha-resumo-box">' + _esc(resumo) + '</div>';
   }
 
-  function _calcularQuizzesModulo(edicoes, dataAtivacao) {
-    const edicoesComQuiz = edicoes.filter(function (ed) {
-      const liberada = _edicaoLiberadaParaAssinante(ed, dataAtivacao);
-      const temQuiz = ed.quiz && ed.quiz.ativo === true;
-      return liberada && temQuiz;
-    });
-    const total = edicoesComQuiz.length;
-    const aprovados = edicoesComQuiz.filter(function (ed) { return _quizAprovado(ed.id); }).length;
-    return { total: total, aprovados: aprovados };
+  // Quizzes do nível: só conta edições acessíveis (nível aberto) com quiz ativo
+  function _calcularQuizzesModulo(nivel, edicoes, dataAtivacao) {
+    const aberto = _nivelLiberado(nivel, dataAtivacao);
+    const candidatas = aberto
+      ? edicoes.filter(function (ed) { return ed.quiz && ed.quiz.ativo === true; })
+      : [];
+    return {
+      total: candidatas.length,
+      aprovados: candidatas.filter(function (ed) { return _quizAprovado(ed.id); }).length
+    };
   }
 
   function _quizAprovado(nid) {
@@ -390,21 +509,16 @@
     return edicao && edicao.aprovado === true;
   }
 
-  function _calcularDataLiberacao(edicao, dataAtivacao) {
-    if (!dataAtivacao) return null;
-    const numero = parseInt(edicao.numero, 10);
-    if (!numero || isNaN(numero)) return null;
-    const semanas = numero - 1;
-    const msAtivacao = dataAtivacao instanceof Date ? dataAtivacao.getTime() : (dataAtivacao.toDate ? dataAtivacao.toDate().getTime() : Number(dataAtivacao));
-    const dataLib = new Date(msAtivacao + semanas * 7 * 24 * 60 * 60 * 1000);
-    return dataLib.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
-  }
-
   function _renderizarExtras(extras) {
     let html = '<div class="rs-trilha-extras-section"><div class="rs-trilha-extras-header"><span style="font-size:20px">⚡</span><h2 class="rs-trilha-extras-titulo">Extras</h2><span class="rs-trilha-extras-badge">Sempre abertos</span></div><div class="rs-trilha-edicoes-grid">';
     extras.forEach(function (ed) {
       const titulo = ed.titulo || 'Extra';
-      html += '<div class="rs-trilha-edicao-card" data-nid="' + _esc(ed.id) + '"><div class="rs-trilha-edicao-numero">⚡ Extra</div><div class="rs-trilha-edicao-titulo">' + _esc(titulo) + '</div></div>';
+      html += '<div class="rs-trilha-edicao-card" data-nid="' + _esc(ed.id) + '">' +
+        (_quizAprovado(ed.id) ? '<span class="rs-trilha-edicao-badge">✅</span>' : '') +
+        '<div class="rs-trilha-edicao-numero">⚡ Extra</div>' +
+        '<div class="rs-trilha-edicao-titulo">' + _esc(titulo) + '</div>' +
+        _renderizarBotaoResumo(ed) +
+        '</div>';
     });
     html += '</div></div>';
     return html;
@@ -420,16 +534,6 @@
         _painel.style.display = 'none';
       }, 200);
     }
-  }
-
-  function _edicaoLiberadaParaAssinante(edicao, dataAtivacao) {
-    if (!dataAtivacao) return true;
-    if (edicao.formato === 'extra') return true;
-    const numero = parseInt(edicao.numero, 10);
-    if (!numero || isNaN(numero)) return true;
-    const msAtivacao = dataAtivacao instanceof Date ? dataAtivacao.getTime() : (dataAtivacao.toDate ? dataAtivacao.toDate().getTime() : Number(dataAtivacao));
-    const semanasDesdeAtivacao = Math.floor((Date.now() - msAtivacao) / (7 * 24 * 60 * 60 * 1000));
-    return numero <= semanasDesdeAtivacao + 1;
   }
 
   function _esc(s) {
