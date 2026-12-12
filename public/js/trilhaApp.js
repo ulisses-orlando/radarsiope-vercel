@@ -46,7 +46,8 @@
     modo: 'trilha',          // 'trilha' | 'lista'
     filtroLidas: 'todas',    // 'todas' | 'nao_lidas' | 'lidas' | 'favoritas'
     termoBusca: '',
-    niveisAbertos: {},       // { [nivel]: boolean } — colapsáveis no modo lista
+    tiposAbertos: {},        // { [tipoId]: boolean } — colapsáveis por tipo
+    niveisAbertos: {},       // { [tipoId_nivel]: boolean } — colapsáveis por tipo+nível
   };
 
   function init() {
@@ -651,33 +652,23 @@
     try { localStorage.setItem(_getLidasKey(uid), JSON.stringify(lidas)); } catch {}
   }
 
-  // Renderização do modo Lista (novo)
+  // Renderização do modo Lista (novo) — agrupamento por Tipo → Nível → Edições
   function _renderizarLista(todas, tiposInclusos, dataAtivacao, uid) {
-    // Agrupa todas as edições por nível (independente de tipo)
-    const edicoesPorNivel = {};
-    tiposInclusos.forEach(function (tipo) {
-      const eds = _filtrarPorTipo(todas, tipo.id);
-      eds.forEach(function (ed) {
-        const nv = _nivelDaEdicao(ed);
-        if (!edicoesPorNivel[nv]) edicoesPorNivel[nv] = [];
-        edicoesPorNivel[nv].push(ed);
-      });
-    });
-
-    const niveisOrdenados = Object.keys(edicoesPorNivel).map(Number).sort(function (a, b) { return a - b; });
     const lidas = _getLidas(uid);
     const favoritas = _getFavoritas(uid);
+    const termoBusca = (_trilhaState.termoBusca || '').trim().toLowerCase();
+    const filtroLidas = _trilhaState.filtroLidas || 'todas';
 
     let html = '<div style="padding:16px">';
 
-    // Busca
+    // ── Busca ──
     html += '<div style="margin-bottom:16px">' +
-      '<input type="text" id="trilha-busca" placeholder="🔍 Buscar por título..." value="' + _esc(_trilhaState.termoBusca) + '" ' +
+      '<input type="text" id="trilha-busca" placeholder="🔍 Buscar por título..." value="' + _esc(termoBusca) + '" ' +
       'style="width:100%;padding:10px 14px;background:var(--rs-card2,#162032);border:1px solid var(--rs-borda,#334155);' +
       'border-radius:8px;color:var(--rs-text,#f1f5f9);font-size:13px;outline:none" />' +
     '</div>';
 
-    // Filtros
+    // ── Filtros ──
     const filtros = [
       { key: 'todas', label: 'Todas' },
       { key: 'nao_lidas', label: 'Não lidas' },
@@ -686,7 +677,7 @@
     ];
     html += '<div style="display:flex;gap:6px;margin-bottom:20px;flex-wrap:wrap">';
     filtros.forEach(function (f) {
-      const ativo = _trilhaState.filtroLidas === f.key;
+      const ativo = filtroLidas === f.key;
       html += '<button class="trilha-filtro-btn" data-filtro="' + f.key + '" type="button" ' +
         'style="flex:1;min-width:80px;padding:8px;background:' + (ativo ? 'var(--azul,#0A3D62)' : 'var(--rs-card2,#162032)') + ';' +
         'color:' + (ativo ? '#fff' : 'var(--rs-muted,#94a3b8)') + ';border:1px solid ' + (ativo ? 'var(--azul,#0A3D62)' : 'var(--rs-borda,#334155)') + ';' +
@@ -694,58 +685,108 @@
     });
     html += '</div>';
 
-    // Lista por nível
-    niveisOrdenados.forEach(function (nv) {
-      let eds = edicoesPorNivel[nv];
-      const aberto = _nivelLiberado(nv, dataAtivacao);
+    // ── Agrupamento por Tipo → Nível → Edições ──
+    const buscaAtiva = termoBusca.length > 0;
 
-      // Aplica filtros
-      eds = eds.filter(function (ed) {
-        if (_trilhaState.termoBusca) {
-          const termo = _trilhaState.termoBusca.toLowerCase();
-          const titulo = (ed.titulo || '').toLowerCase();
-          const numero = String(ed.numero || '');
-          if (!titulo.includes(termo) && !numero.includes(termo)) return false;
-        }
-        if (_trilhaState.filtroLidas === 'lidas' && !lidas[ed.id]) return false;
-        if (_trilhaState.filtroLidas === 'nao_lidas' && lidas[ed.id]) return false;
-        if (_trilhaState.filtroLidas === 'favoritas' && !favoritas[ed.id]) return false;
-        return true;
+    tiposInclusos.forEach(function (tipo) {
+      const edicoesTipo = _filtrarPorTipo(todas, tipo.id);
+      
+      // Agrupa por nível dentro deste tipo
+      const edicoesPorNivel = {};
+      edicoesTipo.forEach(function (ed) {
+        const nv = _nivelDaEdicao(ed);
+        if (!edicoesPorNivel[nv]) edicoesPorNivel[nv] = [];
+        edicoesPorNivel[nv].push(ed);
       });
 
-      if (eds.length === 0) return;
+      const niveisOrdenados = Object.keys(edicoesPorNivel).map(Number).sort(function (a, b) { return a - b; });
 
-      const nivelAberto = _trilhaState.niveisAbertos[nv] !== false; // padrão: aberto
-      html += '<div style="margin-bottom:16px">';
-      html += '<div class="trilha-nivel-header" data-nivel="' + nv + '" style="display:flex;align-items:center;gap:8px;padding:12px;' +
-        'background:var(--rs-card,#1e293b);border:1px solid var(--rs-borda,#334155);border-radius:8px;cursor:pointer">' +
-        '<span style="font-size:14px">' + (nivelAberto ? '▾' : '▸') + '</span>' +
-        '<span style="flex:1;font-size:13px;font-weight:700;color:var(--rs-text,#f1f5f9)">Nível ' + nv + '</span>' +
-        '<span style="font-size:11px;color:var(--rs-muted,#94a3b8)">' + eds.length + ' edição' + (eds.length > 1 ? 's' : '') + '</span>' +
-        (!aberto ? '<span style="font-size:10px;padding:2px 6px;background:rgba(100,116,139,0.18);color:var(--rs-muted,#94a3b8);border-radius:4px">🔒 Bloqueado</span>' : '') +
+      // Aplica filtros e busca em cada nível
+      let totalEdicoesTipo = 0;
+      const niveisFiltrados = {};
+      
+      niveisOrdenados.forEach(function (nv) {
+        const eds = edicoesPorNivel[nv].filter(function (ed) {
+          // Filtro de busca
+          if (termoBusca) {
+            const titulo = (ed.titulo || '').toLowerCase();
+            const numero = String(ed.numero || '');
+            if (!titulo.includes(termoBusca) && !numero.includes(termoBusca)) return false;
+          }
+          // Filtro de lidas
+          if (filtroLidas === 'lidas' && !lidas[ed.id]) return false;
+          if (filtroLidas === 'nao_lidas' && lidas[ed.id]) return false;
+          if (filtroLidas === 'favoritas' && !favoritas[ed.id]) return false;
+          return true;
+        });
+        
+        if (eds.length > 0) {
+          niveisFiltrados[nv] = eds;
+          totalEdicoesTipo += eds.length;
+        }
+      });
+
+      // Se não há edições após filtros, pula este tipo
+      if (totalEdicoesTipo === 0) return;
+
+      // Cabeçalho do tipo (colapsável)
+      const tipoAberto = _trilhaState.tiposAbertos[tipo.id] !== false || buscaAtiva; // padrão: aberto, ou sempre aberto se busca ativa
+      html += '<div style="margin-bottom:20px">';
+      html += '<div class="trilha-tipo-header" data-tipo-id="' + _esc(tipo.id) + '" style="display:flex;align-items:center;gap:10px;padding:14px 16px;' +
+        'background:var(--rs-card,#1e293b);border:1px solid var(--rs-borda,#334155);border-radius:10px;cursor:pointer;margin-bottom:12px">' +
+        '<span style="font-size:16px">' + (tipoAberto ? '▾' : '▸') + '</span>' +
+        '<span style="font-size:20px">' + _esc(_iconeDoTipo(tipo)) + '</span>' +
+        '<span style="flex:1;font-size:14px;font-weight:700;color:var(--rs-text,#f1f5f9)">' + _esc(tipo.nome) + '</span>' +
+        '<span style="font-size:12px;color:var(--rs-muted,#94a3b8);font-weight:600">' + totalEdicoesTipo + ' edição' + (totalEdicoesTipo > 1 ? 's' : '') + '</span>' +
       '</div>';
 
-      if (nivelAberto) {
-        html += '<div style="margin-top:8px">';
-        eds.forEach(function (ed) {
-          const lida = !!lidas[ed.id];
-          const favorita = !!favoritas[ed.id];
-          const numero = ed.numero || '';
-          const titulo = ed.titulo || ('Conteúdo ' + numero);
-          const data = ed.data_publicacao ? new Date(ed.data_publicacao.toDate ? ed.data_publicacao.toDate() : ed.data_publicacao).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' }) : '';
-          const extra = String(ed.formato).toLowerCase() === 'extra';
+      if (tipoAberto) {
+        // Renderiza níveis dentro deste tipo
+        niveisOrdenados.forEach(function (nv) {
+          const eds = niveisFiltrados[nv];
+          if (!eds || eds.length === 0) return;
 
-          html += '<div class="trilha-edicao-item" data-nid="' + _esc(ed.id) + '" style="display:flex;align-items:center;gap:10px;padding:12px;' +
-            'background:var(--rs-card2,#162032);border:1px solid var(--rs-borda,#334155);border-radius:8px;margin-bottom:6px;cursor:pointer;transition:all .15s">' +
-            '<span class="trilha-lida-dot" data-nid="' + _esc(ed.id) + '" style="width:8px;height:8px;border-radius:50%;background:' + (lida ? 'transparent' : 'var(--azul,#3b82f6)') + ';border:1.5px solid var(--azul,#3b82f6);flex-shrink:0;cursor:pointer" title="' + (lida ? 'Marcar como não lida' : 'Marcar como lida') + '"></span>' +
-            '<div style="flex:1;min-width:0">' +
-              '<div style="font-size:13px;font-weight:600;color:var(--rs-text,#f1f5f9);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + _esc(titulo) + '</div>' +
-              '<div style="font-size:11px;color:var(--rs-muted,#94a3b8);margin-top:2px">' + data + ' · Ed. ' + _esc(String(numero).padStart(3, '0')) + (extra ? ' <span style="font-size:9px;font-weight:700;color:#d97706;background:rgba(245,158,11,0.15);padding:1px 5px;border-radius:4px;margin-left:4px">⚡ EXTRA</span>' : '') + '</div>' +
-            '</div>' +
-            '<button class="trilha-fav-btn" data-nid="' + _esc(ed.id) + '" type="button" style="background:none;border:none;font-size:16px;cursor:pointer;color:' + (favorita ? '#facc15' : 'var(--rs-muted,#94a3b8)') + ';padding:4px" title="' + (favorita ? 'Remover dos favoritos' : 'Favoritar edição') + '">' + (favorita ? '★' : '☆') + '</button>' +
+          const aberto = _nivelLiberado(nv, dataAtivacao);
+          const nivelKey = tipo.id + '_' + nv;
+          const nivelAberto = _trilhaState.niveisAbertos[nivelKey] !== false || buscaAtiva;
+
+          html += '<div style="margin-bottom:12px;margin-left:8px">';
+          html += '<div class="trilha-nivel-header" data-nivel-key="' + _esc(nivelKey) + '" style="display:flex;align-items:center;gap:8px;padding:10px 12px;' +
+            'background:var(--rs-card2,#162032);border:1px solid var(--rs-borda,#334155);border-radius:8px;cursor:pointer;margin-bottom:8px">' +
+            '<span style="font-size:13px">' + (nivelAberto ? '▾' : '▸') + '</span>' +
+            '<span style="flex:1;font-size:13px;font-weight:700;color:var(--rs-text,#f1f5f9)">Nível ' + nv + '</span>' +
+            '<span style="font-size:11px;color:var(--rs-muted,#94a3b8)">' + eds.length + ' edição' + (eds.length > 1 ? 's' : '') + '</span>' +
+            (!aberto ? '<span style="font-size:10px;padding:2px 6px;background:rgba(100,116,139,0.18);color:var(--rs-muted,#94a3b8);border-radius:4px;margin-left:6px">🔒 Bloqueado</span>' : '') +
           '</div>';
+
+          if (nivelAberto) {
+            html += '<div style="margin-left:16px">';
+            eds.forEach(function (ed) {
+              const lida = !!lidas[ed.id];
+              const favorita = !!favoritas[ed.id];
+              const numero = ed.numero || '';
+              const titulo = ed.titulo || ('Conteúdo ' + numero);
+              const data = ed.data_publicacao ? new Date(ed.data_publicacao.toDate ? ed.data_publicacao.toDate() : ed.data_publicacao).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' }) : '';
+              const extra = String(ed.formato).toLowerCase() === 'extra';
+
+              html += '<div class="trilha-edicao-item" data-nid="' + _esc(ed.id) + '" style="display:flex;align-items:center;gap:12px;padding:14px 16px;' +
+                'background:var(--rs-card2,#162032);border:1px solid var(--rs-borda,#334155);border-radius:10px;margin-bottom:8px;cursor:pointer;transition:all .15s">' +
+                // 🔵 Marcador de lida/não lida MAIOR (14px) com área de toque 44x44px
+                '<span class="trilha-lida-dot" data-nid="' + _esc(ed.id) + '" style="width:14px;height:14px;min-width:14px;min-height:14px;border-radius:50%;background:' + (lida ? 'transparent' : 'var(--azul,#3b82f6)') + ';border:2px solid var(--azul,#3b82f6);flex-shrink:0;cursor:pointer;padding:15px;margin:-15px;display:flex;align-items:center;justify-content:center" title="' + (lida ? 'Marcar como não lida' : 'Marcar como lida') + '">' +
+                  '<span style="width:14px;height:14px;border-radius:50%;background:' + (lida ? 'transparent' : 'var(--azul,#3b82f6)') + ';border:2px solid var(--azul,#3b82f6)"></span>' +
+                '</span>' +
+                '<div style="flex:1;min-width:0">' +
+                  '<div style="font-size:14px;font-weight:600;color:var(--rs-text,#f1f5f9);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + _esc(titulo) + '</div>' +
+                  '<div style="font-size:12px;color:var(--rs-muted,#94a3b8);margin-top:3px">' + data + ' · Ed. ' + _esc(String(numero).padStart(3, '0')) + (extra ? ' <span style="font-size:10px;font-weight:700;color:#d97706;background:rgba(245,158,11,0.15);padding:2px 6px;border-radius:4px;margin-left:4px">⚡ EXTRA</span>' : '') + '</div>' +
+                '</div>' +
+                // ⭐ Favoritar (área de toque 44x44px)
+                '<button class="trilha-fav-btn" data-nid="' + _esc(ed.id) + '" type="button" style="background:none;border:none;font-size:20px;cursor:pointer;color:' + (favorita ? '#facc15' : 'var(--rs-muted,#94a3b8)') + ';padding:12px;margin:-12px;display:flex;align-items:center;justify-content:center;min-width:44px;min-height:44px" title="' + (favorita ? 'Remover dos favoritos' : 'Favoritar edição') + '">' + (favorita ? '★' : '☆') + '</button>' +
+              '</div>';
+            });
+            html += '</div>';
+          }
+          html += '</div>';
         });
-        html += '</div>';
       }
       html += '</div>';
     });
@@ -780,11 +821,21 @@
       });
     });
 
-    // Colapsar níveis
+    // Colapsar TIPOS
+    container.querySelectorAll('.trilha-tipo-header').forEach(function (header) {
+      header.addEventListener('click', function () {
+        const tipoId = this.dataset.tipoId;
+        _trilhaState.tiposAbertos[tipoId] = !_trilhaState.tiposAbertos[tipoId];
+        const sessao = JSON.parse(localStorage.getItem('rs_pwa_session') || '{}');
+        _renderizarConteudo(sessao);
+      });
+    });
+
+    // Colapsar NÍVEIS (dentro de cada tipo)
     container.querySelectorAll('.trilha-nivel-header').forEach(function (header) {
       header.addEventListener('click', function () {
-        const nv = parseInt(this.dataset.nivel);
-        _trilhaState.niveisAbertos[nv] = !_trilhaState.niveisAbertos[nv];
+        const nivelKey = this.dataset.nivelKey;
+        _trilhaState.niveisAbertos[nivelKey] = !_trilhaState.niveisAbertos[nivelKey];
         const sessao = JSON.parse(localStorage.getItem('rs_pwa_session') || '{}');
         _renderizarConteudo(sessao);
       });
