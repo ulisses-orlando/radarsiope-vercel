@@ -2279,6 +2279,8 @@
                     <li><a href="privacidade.html">LGPD e Privacidade</a></li>
                     <li><a href="termos.html">Termos de Uso</a></li>
                     <li><a href="capturaLead.html?origem=site">Contato</a></li>
+                    <li><a href="admin-login.html" class="admin-link" title="Acesso administrativo">
+                            🔐 Administrativo</a></li>
                 </ul>
             </div>
         </div>
@@ -2431,6 +2433,36 @@
             color: #ffffff !important;
             transform: translateY(-2px);
             box-shadow: 0 4px 12px rgba(0, 123, 255, 0.3);
+        }
+
+        /* Link discreto da área administrativa */
+        .admin-link {
+            opacity: 0.45;
+            font-size: 0.8rem;
+            margin-top: 0.75rem;
+            transition: opacity 0.2s ease, color 0.2s ease;
+            display: inline-block;
+        }
+
+        .admin-link:hover {
+            opacity: 1;
+            color: var(--accent, #2563eb);
+        }
+
+        .admin-link::before {
+            content: "";
+            display: inline-block;
+            width: 0;
+            height: 1px;
+            background: currentColor;
+            margin-right: 0;
+            transition: width 0.3s ease, margin-right 0.3s ease;
+            vertical-align: middle;
+        }
+
+        .admin-link:hover::before {
+            width: 12px;
+            margin-right: 6px;
         }
     </style>
 
