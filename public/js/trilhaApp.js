@@ -16,6 +16,7 @@
   'use strict';
 
   const DURACAO_NIVEL_MESES = 3;   // cada nível dura 3 meses de assinatura
+  const DURACAO_NIVEL_DIAS  = 90;  // duração fixa de cada nível em dias
   const EDICOES_POR_MODULO_FALLBACK = 12; // só para newsletters legado sem `nivel`
 
   const ICONE_POR_TIPO = {
@@ -358,6 +359,22 @@
     return Math.max(0, meses);
   }
 
+  // Dias totais de assinatura (fração considerada)
+  function _diasDeAssinatura(dataAtivacao) {
+    const base = _dataBase(dataAtivacao);
+    if (!base || isNaN(base.getTime())) return 0;
+    const agora = new Date();
+    const diffMs = agora.getTime() - base.getTime();
+    return Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
+  }
+
+  // Dias decorridos no nível atual (travado entre 0 e DURACAO_NIVEL_DIAS)
+  function _diasNoNivel(nivel, dataAtivacao) {
+    const diasTotais = _diasDeAssinatura(dataAtivacao);
+    const diasNoNivelAtual = diasTotais - (nivel - 1) * DURACAO_NIVEL_DIAS;
+    return Math.max(0, Math.min(DURACAO_NIVEL_DIAS, diasNoNivelAtual));
+  }
+
   // Nível de uma edição: campo `nivel` se existir; senão, faixa legada por numeração.
   function _nivelDaEdicao(ed) {
     const nv = parseInt(ed.nivel, 10);
@@ -371,14 +388,18 @@
 
   function _nivelLiberado(nivel, dataAtivacao) {
     if (!dataAtivacao) return true;
-    return _mesesDeAssinatura(dataAtivacao) >= (nivel - 1) * DURACAO_NIVEL_MESES;
+    // Nível 1 libera no dia 0. Nível 2 libera no dia 91, Nível 3 no 181, etc.
+    const diasNecessarios = (nivel - 1) * DURACAO_NIVEL_DIAS + (nivel > 1 ? 1 : 0);
+    return _diasDeAssinatura(dataAtivacao) >= diasNecessarios;
   }
 
   function _dataAberturaNivel(nivel, dataAtivacao) {
     const base = _dataBase(dataAtivacao);
     if (!base) return null;
     const d = new Date(base);
-    d.setMonth(d.getMonth() + (nivel - 1) * DURACAO_NIVEL_MESES);
+    // Nível 1 não tem data de abertura (já está aberto). Nível 2 abre 91 dias após a ativação, etc.
+    const diasParaAdicionar = (nivel - 1) * DURACAO_NIVEL_DIAS + (nivel > 1 ? 1 : 0);
+    d.setDate(d.getDate() + diasParaAdicionar);
     return d;
   }
 
@@ -418,9 +439,8 @@
 
   function _renderizarModulo(nivel, edicoes, dataAtivacao) {
     const aberto = _nivelLiberado(nivel, dataAtivacao);
-    const mesesAssinatura = _mesesDeAssinatura(dataAtivacao);
-    const mesesNoNivel = Math.max(0, mesesAssinatura - (nivel - 1) * DURACAO_NIVEL_MESES);
-    const pctTempo = Math.min(100, (mesesNoNivel / DURACAO_NIVEL_MESES) * 100);
+    const diasNoNivel = _diasNoNivel(nivel, dataAtivacao);
+    const pctTempo = (diasNoNivel / DURACAO_NIVEL_DIAS) * 100;
 
     // Status: futuro → Aguardando (com data de abertura) | corrente → Em andamento | passado → Completo
     let classeStatus = 'andamento', labelStatus = 'Em andamento';
@@ -430,7 +450,7 @@
       labelStatus = dataAbertura
         ? 'Abre em ' + dataAbertura.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' })
         : 'Aguardando';
-    } else if (mesesNoNivel >= DURACAO_NIVEL_MESES) {
+    } else if (diasNoNivel >= DURACAO_NIVEL_DIAS) {
       classeStatus = 'completo';
       labelStatus = 'Completo';
     }
@@ -447,9 +467,16 @@
       '<div class="rs-trilha-modulo-sub">' + nEdicoes + ' conteúdo' + (nEdicoes > 1 ? 's' : '') + numeros + '</div></div>' +
       '<span class="rs-trilha-modulo-status ' + _esc(classeStatus) + '">' + _esc(labelStatus) + '</span></div>';
 
-    // Barra 1: TEMPO no nível (3 meses) — aplica-se ao nível corrente e aos passados
+    // Barra 1: TEMPO no nível (90 dias) — aplica-se ao nível corrente e aos passados
+    const diasRestantes = Math.max(0, DURACAO_NIVEL_DIAS - diasNoNivel);
+    const labelTempo = aberto
+      ? (classeStatus === 'completo'
+          ? DURACAO_NIVEL_DIAS + '/' + DURACAO_NIVEL_DIAS + ' dias ✅'
+          : diasNoNivel + '/' + DURACAO_NIVEL_DIAS + ' dias (faltam ' + diasRestantes + ')')
+      : '0/' + DURACAO_NIVEL_DIAS + ' dias';
+
     html += '<div class="rs-trilha-barra-wrap"><div class="rs-trilha-barra-label"><span>⏳ Tempo no nível</span><span>' +
-      Math.min(mesesNoNivel, DURACAO_NIVEL_MESES) + '/' + DURACAO_NIVEL_MESES + ' meses</span></div>' +
+      labelTempo + '</span></div>' +
       '<div class="rs-trilha-barra"><div class="rs-trilha-barra-fill tempo" style="width:' + pctTempo + '%"></div></div></div>';
 
     // Barra 2: quizzes aprovados no nível (só ed. do nível já acessíveis e com quiz ativo)
