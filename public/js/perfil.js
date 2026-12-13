@@ -1,272 +1,139 @@
-// perfil.js
-// Versão final: reaproveita inserirCamposUfMunicipio de functions.js quando disponível,
-// faz fallback seguro, carrega perfil, popula interesses e salva alterações.
-// Requisitos: functions.js (com inserirCamposUfMunicipio) deve ser carregado antes deste arquivo.
-// Também requer window.db (Firestore) e window.firebase (opcional) já inicializados.
+// js/perfil.js — Perfil do assinante (somente leitura).
+// Fontes: usuarios/{uid}, assinatura da sessão (rs_pwa_session) e tipo_newsletters.
+(function () {
+  'use strict';
 
-(async function () {
-  // ---------- espera por window.db ----------
-  async function waitForDb(timeoutMs = 5000, intervalMs = 100) {
-    const start = Date.now();
-    while (true) {
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const NAO_INFORMADO = '<span class="perfil-vazio">Não informado</span>';
+
+  function sessao() {
+    try {
+      const s = JSON.parse(localStorage.getItem('rs_pwa_session') || 'null');
+      return s && s.uid ? s : null;
+    } catch (_) { return null; }
+  }
+
+  async function esperarDb() {
+    for (let i = 0; i < 100; i++) {
       if (window.db) return window.db;
-      if (Date.now() - start > timeoutMs) return null;
-      await new Promise(r => setTimeout(r, intervalMs));
+      await new Promise((r) => setTimeout(r, 50));
     }
+    return null;
   }
 
-  const db = await waitForDb(5000, 100);
-  if (!db) {
-    console.warn('perfil.js: window.db não disponível. Verifique inicialização do Firebase.');
-    return;
-  }
-  const firebaseGlobal = window.firebase || null;
+  const cap = (s) => { s = String(s || ''); return s ? s.charAt(0).toUpperCase() + s.slice(1) : ''; };
 
-  // ---------- helpers para uid ----------
-  function getUidFromLocalStorage() {
+  function mascararCpf(v) {
+    const d = String(v || '').replace(/\D/g, '');
+    return d.length === 11 ? `${d.slice(0, 3)}.***.***-${d.slice(9)}` : '';
+  }
+
+  function fmtData(v) {
     try {
-      const raw = localStorage.getItem('rs_pwa_session');
-      if (!raw) return null;
-      const obj = JSON.parse(raw);
-      return obj.uid || null;
-    } catch (e) { return null; }
+      const d = v && v.toDate ? v.toDate() : (v ? new Date(v) : null);
+      return d && !isNaN(d) ? d.toLocaleDateString('pt-BR') : '';
+    } catch (_) { return ''; }
   }
 
-  async function getCurrentUid() {
-    // Identidade = sessão do app (rs_pwa_session). Não usa o usuário do Firebase Auth,
-    // que pode ser o de um admin logado no mesmo navegador.
-    return getUidFromLocalStorage();
+  const CONTATO = { whatsapp: 'WhatsApp', email: 'E-mail', telefone: 'Telefone' };
+
+  function linha(rotulo, valor) {
+    const v = valor ? esc(valor) : NAO_INFORMADO;
+    return `<div class="perfil-linha"><span class="perfil-rotulo">${esc(rotulo)}</span><span class="perfil-valor">${v}</span></div>`;
+  }
+  function linhaHtml(rotulo, html) {
+    return `<div class="perfil-linha"><span class="perfil-rotulo">${esc(rotulo)}</span><span class="perfil-valor">${html || NAO_INFORMADO}</span></div>`;
+  }
+  const chips = (lista) => lista.length
+    ? lista.map((t) => `<span class="perfil-chip">${esc(t)}</span>`).join('')
+    : '';
+  const secao = (titulo, corpo) =>
+    `<div class="perfil-secao"><h3>${esc(titulo)}</h3><div class="perfil-grid">${corpo}</div></div>`;
+
+  function injetarEstilo() {
+    if (document.getElementById('perfil-estilo')) return;
+    const st = document.createElement('style');
+    st.id = 'perfil-estilo';
+    st.textContent = `
+      .perfil-secao { margin-bottom: 18px; }
+      .perfil-secao h3 { margin: 0 0 8px; font-size: 13px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+      .perfil-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px 16px; }
+      .perfil-linha { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; }
+      .perfil-rotulo { font-size: 11px; color: var(--muted); font-weight: 700; }
+      .perfil-valor { font-size: 14px; word-break: break-word; }
+      .perfil-vazio { color: var(--muted); }
+      .perfil-chip { display: inline-block; margin: 2px 6px 2px 0; padding: 3px 10px; border: 1px solid var(--border); border-radius: 999px; font-size: 12px; }
+      .perfil-nota { margin: 4px 0 0; font-size: 13px; color: var(--muted); }`;
+    document.head.appendChild(st);
   }
 
-  // ---------- DOM ready ----------
-  if (document.readyState === 'loading') {
-    await new Promise(resolve => document.addEventListener('DOMContentLoaded', resolve, { once: true }));
+  function render(u, a, nomesTipos) {
+    const plano = Array.isArray(a.municipios_plano) ? a.municipios_plano : [];
+    const principal = u.nome_municipio
+      ? `${u.nome_municipio}${u.cod_uf ? ' / ' + u.cod_uf : ''}`
+      : (plano[0] ? `${plano[0].nome || ''}${plano[0].uf ? ' / ' + plano[0].uf : ''}` : '');
+    const extras = plano.slice(1).map((m) => `${m.nome || m.cod_municipio || ''}${m.uf ? ' / ' + m.uf : ''}`).filter(Boolean);
+
+    let whats = u.whatsapp || '';
+    if (whats) whats += u.whatsapp_optin === false ? ' (sem autorização de mensagens)' : ' (autorizado)';
+
+    const fid = a.tem_fidelizacao && fmtData(a.data_fim_fidelizacao)
+      ? `Até ${fmtData(a.data_fim_fidelizacao)}` : 'Sem fidelização';
+
+    return [
+      secao('Dados pessoais',
+        linha('Nome', u.nome) + linha('E-mail', u.email) + linha('Telefone', u.telefone) +
+        linha('WhatsApp', whats) + linha('CPF', mascararCpf(u.cpfNormalizado || u.cpf)) +
+        linha('Perfil profissional', cap(u.tipo_perfil)) +
+        linha('Preferência de contato', CONTATO[String(u.preferencia_contato || '').toLowerCase()] || cap(u.preferencia_contato))),
+      secao('Localização',
+        linha('Município principal', principal) +
+        linhaHtml('Outros municípios do plano', chips(extras))),
+      secao('Plano',
+        linha('Cupom utilizado', a.cupom_utilizado || a.cupom) + linha('Fidelização', fid) +
+        linha('Cliente desde', fmtData(u.data_cadastro))),
+      secao('Newsletters contratadas', linhaHtml('Edições incluídas', chips(nomesTipos))),
+      '<p class="perfil-nota">Para alterar algum dado, abra uma solicitação na aba Suporte (tipo "Outros").</p>',
+    ].join('');
   }
 
-  // ---------- utilitário para disparar eventos e forçar reflow ----------
-  function dispatchAndReflow(el, events = ['input', 'change']) {
-    if (!el) return;
-    events.forEach(ev => {
-      try { el.dispatchEvent(new Event(ev, { bubbles: true })); } catch (e) { /* ignore */ }
-    });
-    try { void el.offsetWidth; } catch (e) { /* ignore */ }
+  async function buscarAssinatura(uref, assinaturaId) {
+    if (assinaturaId) {
+      const s = await uref.collection('assinaturas').doc(assinaturaId).get();
+      if (s.exists) return s;
+    }
+    const q = await uref.collection('assinaturas').where('status', '==', 'ativa').limit(1).get();
+    return q.empty ? null : q.docs[0];
   }
 
-  // ---------- fallback simples para container UF/Município (apenas cria elementos mínimos) ----------
-  function ensureUfMunicipioElementsFallback(container) {
-    if (!container) return;
-    // se já existem selects com ids esperados, não faz nada
-    if (document.getElementById('uf') || document.getElementById('municipio') || document.getElementById('perfil-uf') || document.getElementById('perfil-municipio')) return;
-
-    const wrapper = document.createElement('div');
-    wrapper.innerHTML = `
-      <div style="display:flex;gap:12px;align-items:flex-start;">
-        <div style="flex:0 0 160px;">
-          <label for="perfil-uf" style="font-weight:600;display:block;margin-bottom:6px">UF</label>
-          <select id="perfil-uf" name="uf" style="width:100%;padding:8px;border-radius:6px;border:1px solid #ccc">
-            <option value="">Selecione...</option>
-            <option value="AC">AC</option><option value="AL">AL</option><option value="AM">AM</option><option value="AP">AP</option>
-            <option value="BA">BA</option><option value="CE">CE</option><option value="DF">DF</option><option value="ES">ES</option>
-            <option value="GO">GO</option><option value="MA">MA</option><option value="MG">MG</option><option value="MS">MS</option>
-            <option value="MT">MT</option><option value="PA">PA</option><option value="PB">PB</option><option value="PE">PE</option>
-            <option value="PI">PI</option><option value="PR">PR</option><option value="RJ">RJ</option><option value="RN">RN</option>
-            <option value="RR">RR</option><option value="RS">RS</option><option value="SC">SC</option><option value="SE">SE</option>
-            <option value="SP">SP</option><option value="TO">TO</option>
-          </select>
-        </div>
-        <div style="flex:1;">
-          <label for="perfil-municipio" style="font-weight:600;display:block;margin-bottom:6px">Município</label>
-          <select id="perfil-municipio" name="municipio" style="width:100%;padding:8px;border-radius:6px;border:1px solid #ccc">
-            <option value="">Selecione o município...</option>
-          </select>
-          <input type="hidden" id="perfil-cod-municipio" />
-        </div>
-      </div>
-    `;
-    container.appendChild(wrapper);
-  }
-
-  // ---------- carregar tipos de newsletter (reaproveita lógica do capturaLeads) ----------
-  async function carregarTiposNewsletterParaPerfil(containerId, selecionados = []) {
-    const container = document.getElementById(containerId);
-    if (!container) return;
+  async function carregar() {
+    const alvo = document.getElementById('perfil-conteudo');
+    const sess = sessao();
+    if (!alvo || !sess) return;
+    injetarEstilo();
+    const db = await esperarDb();
+    if (!db) { alvo.textContent = 'Não foi possível carregar o perfil agora.'; return; }
     try {
-      const snap = await db.collection('tipo_newsletters').get();
-      const tipos = snap.docs.map(d => d.data().nome).filter(Boolean);
-      if (!tipos.length) {
-        container.innerHTML = "<p style='color:#999'>Nenhum tipo de newsletter configurado.</p>";
-        return;
-      }
-      container.innerHTML = tipos.map(tipo => {
-        const safe = String(tipo).replace(/"/g, '&quot;');
-        const checked = selecionados.includes(tipo) ? 'checked' : '';
-        return `<label style="display:inline-flex;align-items:center;gap:8px;margin-right:12px">
-                  <input type="checkbox" value="${safe}" ${checked} />
-                  <span>${safe}</span>
-                </label>`;
-      }).join('');
-    } catch (err) {
-      container.innerHTML = "<p style='color:#999'>Erro ao carregar interesses.</p>";
-    }
-  }
-
-  // ---------- função que garante uso de inserirCamposUfMunicipio de functions.js quando disponível ----------
-  async function garantirUfMunicipioComFunctions(docData) {
-    const container = document.getElementById('perfil-uf-municipio');
-    if (!container) return null;
-
-    // Se functions.js expôs inserirCamposUfMunicipio no escopo global, use-a
-    if (typeof window.inserirCamposUfMunicipio === 'function') {
-      try {
-        const ufPadrao = docData?.cod_uf || '';
-        const munPadrao = docData?.cod_municipio || '';
-        const validar = await window.inserirCamposUfMunicipio(container, ufPadrao, munPadrao);
-        // garantir que validar seja exposto globalmente para salvarPerfil
-        if (typeof validar === 'function') window.validarUfMunicipio = validar;
-        return validar;
-      } catch (e) {
-        console.warn('perfil.js: erro ao usar inserirCamposUfMunicipio de functions.js', e);
-        // cairá no fallback abaixo
-      }
-    }
-
-    // Fallback: criar elementos mínimos se necessário e mapear selects existentes
-    ensureUfMunicipioElementsFallback(container);
-
-    // se existem selects com ids 'uf'/'municipio' ou 'perfil-uf'/'perfil-municipio', aplicar valores do docData
-    const ufSel = document.getElementById('uf') || document.getElementById('perfil-uf');
-    const munSel = document.getElementById('municipio') || document.getElementById('perfil-municipio');
-
-    if (ufSel && docData?.cod_uf) {
-      // se o option com value igual ao cod_uf não existir, tenta selecionar por sigla (docData.cod_uf pode ser sigla)
-      try { ufSel.value = docData.cod_uf; } catch (e) {}
-      dispatchAndReflow(ufSel, ['change', 'input']);
-    }
-
-    // aguardar e selecionar município quando carregado (se munSel for preenchido por listener)
-    setTimeout(() => {
-      if (munSel && docData?.cod_municipio) {
-        try { munSel.value = docData.cod_municipio; dispatchAndReflow(munSel, ['change', 'input']); } catch (e) {}
-      }
-    }, 300);
-
-    // criar validarUfMunicipio simples se não existir
-    if (!window.validarUfMunicipio) {
-      window.validarUfMunicipio = function () {
-        const uf = document.getElementById('uf') || document.getElementById('perfil-uf');
-        const mun = document.getElementById('municipio') || document.getElementById('perfil-municipio');
-        if (!uf || !mun) return null;
-        const cod_uf = uf.value || null;
-        const cod_municipio = mun.value || null;
-        const nome_municipio = mun.options[mun.selectedIndex]?.textContent || null;
-        if (!cod_uf || !cod_municipio) return null;
-        return { cod_uf, cod_municipio, nome_municipio };
-      };
-    }
-
-    return window.validarUfMunicipio;
-  }
-
-  // ---------- carregar perfil ----------
-  async function carregarPerfil() {
-    const uid = await getCurrentUid();
-    if (!uid) {
-      console.warn('carregarPerfil: usuário não identificado (getCurrentUid retornou null).');
-      return;
-    }
-    try {
-      const docSnap = await db.collection('usuarios').doc(uid).get();
-      if (!docSnap.exists) return;
-      const docData = docSnap.data();
-      window._perfil_lastDocData = docData;
-
-      // campos básicos
-      const cpfEl = document.getElementById('perfil-cpf');
-      const nomeEl = document.getElementById('perfil-nome');
-      const emailEl = document.getElementById('perfil-email');
-      const telEl = document.getElementById('perfil-telefone');
-      const prefEl = document.getElementById('perfil-preferencia');
-      const perfilEl = document.getElementById('perfil-perfil');
-
-      if (cpfEl) cpfEl.value = docData.cpf || '';
-      if (nomeEl) nomeEl.value = docData.nome || '';
-      if (emailEl) emailEl.value = docData.email || '';
-      if (telEl) telEl.value = docData.telefone || '';
-      if (prefEl) prefEl.value = docData.preferencia_contato || '';
-      if (perfilEl) perfilEl.value = docData.tipo_perfil || '';
-
-      // Inserir campos UF/Município usando functions.js quando disponível
-      await garantirUfMunicipioComFunctions(docData);
-
-      // carregar interesses/newsletters
-      const prefsSnap = await db.collection('usuarios').doc(uid).collection('preferencias_newsletter').get();
-      const interessesAtuais = prefsSnap.docs.map(d => {
-        const data = d.data();
-        return data && data.nome ? data.nome : d.id;
-      });
-      await carregarTiposNewsletterParaPerfil('perfil-interesses', interessesAtuais);
-    } catch (err) {
-      console.error('carregarPerfil erro:', err);
-    }
-  }
-
-  // garantir container e fallback visual (se functions.js não estiver presente)
-  const container = document.getElementById('perfil-uf-municipio');
-  if (container && typeof window.inserirCamposUfMunicipio !== 'function') {
-    // cria selects mínimos para evitar que a UI fique vazia
-    ensureUfMunicipioElementsFallback(container);
-    // instalar listener simples para tentar carregar municípios via subcoleção/fallback quando UF mudar
-    const ufEl = document.getElementById('perfil-uf') || document.getElementById('uf');
-    if (ufEl && !ufEl.__perfilUfFallbackListener) {
-      ufEl.addEventListener('change', async function () {
-        const codUf = this.value;
-        const munEl = document.getElementById('perfil-municipio') || document.getElementById('municipio');
-        if (munEl && munEl.tagName === 'SELECT') munEl.innerHTML = '<option value="">Selecione o município...</option>';
-        if (!codUf) return;
-        // tenta subcoleção UF/{sigla}/Municipio e fallback para coleção 'municipio'
+      const uref = db.collection('usuarios').doc(sess.uid);
+      const [uSnap, aSnap] = await Promise.all([uref.get(), buscarAssinatura(uref, sess.assinaturaId)]);
+      if (!uSnap.exists) { alvo.textContent = 'Perfil não encontrado.'; return; }
+      const u = uSnap.data() || {};
+      const a = aSnap ? (aSnap.data() || {}) : {};
+      const ids = Array.isArray(a.tipos_selecionados) ? a.tipos_selecionados : [];
+      const nomes = (await Promise.all(ids.map(async (id) => {
         try {
-          const ufDocRef = db.collection('UF').doc(String(codUf));
-          const subSnap = await ufDocRef.collection('Municipio').orderBy('nome').get();
-          if (!subSnap.empty) {
-            subSnap.docs.forEach(d => {
-              const m = d.data();
-              const opt = document.createElement('option');
-              opt.value = m.cod_municipio || m.id || m.nome;
-              opt.text = m.nome || opt.value;
-              munEl.appendChild(opt);
-            });
-            return;
-          }
-        } catch (e) {
-          console.warn('perfil.js fallback: erro ao ler UF/{sigla}/Municipio', e);
-        }
-        try {
-          const snapFlat = await db.collection('municipio').where('uf','==',String(codUf)).orderBy('nome').get();
-          if (!snapFlat.empty) {
-            snapFlat.docs.forEach(d => {
-              const m = d.data();
-              const opt = document.createElement('option');
-              opt.value = m.cod_municipio || m.id || m.nome;
-              opt.text = m.nome || opt.value;
-              munEl.appendChild(opt);
-            });
-          }
-        } catch (e) {
-          console.warn('perfil.js fallback: erro ao ler coleção "municipio"', e);
-        }
-      });
-      ufEl.__perfilUfFallbackListener = true;
+          const d = await db.collection('tipo_newsletters').doc(String(id)).get();
+          return d.exists ? (d.data().nome || null) : null;
+        } catch (_) { return null; }
+      }))).filter(Boolean);
+      alvo.innerHTML = render(u, a, nomes);
+    } catch (err) {
+      console.error('perfil.js:', err);
+      alvo.textContent = 'Não foi possível carregar o perfil agora.';
     }
   }
 
-  // iniciar carregamento do perfil
-  await carregarPerfil();
-
-  // expor funções úteis para debug/integracao
-  window.RadarSiopePerfil = {
-    carregarPerfil,
-    garantirUfMunicipioComFunctions,
-    validarUfMunicipio: window.validarUfMunicipio || null
-  };
-
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', carregar);
+  else carregar();
 })();
