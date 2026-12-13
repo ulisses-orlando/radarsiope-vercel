@@ -1238,57 +1238,7 @@
         <h2>⚙️ Perfil</h2>
         <div class="card" style="background:var(--card2);border:1px solid var(--border);
           border-radius:var(--radius);padding:16px">
-          <form id="perfil-form" autocomplete="off" novalidate>
-            <fieldset disabled style="border:0;margin:0;padding:0;min-width:0">
-            <div style="display:flex;flex-direction:column;gap:10px;max-width:640px">
-              <div class="form-row">
-                <label for="perfil-cpf">CPF</label>
-                <input id="perfil-cpf" name="cpf" type="text" readonly />
-              </div>
-              <div class="form-row">
-                <label for="perfil-nome">Nome</label>
-                <input id="perfil-nome" name="nome" type="text" required />
-              </div>
-              <div class="form-row">
-                <label for="perfil-email">E-mail</label>
-                <input id="perfil-email" name="email" type="email" required />
-              </div>
-              <div class="form-row">
-                <label for="perfil-telefone">Telefone</label>
-                <input id="perfil-telefone" name="telefone" type="tel" />
-              </div>
-              <div id="perfil-uf-municipio"></div>
-              <div class="form-row">
-                <label for="perfil-preferencia">Preferência de contato</label>
-                <select id="perfil-preferencia" name="preferencia_contato">
-                  <option value="">Selecione...</option>
-                  <option value="E-mail">E-mail</option>
-                  <option value="WhatsApp">WhatsApp</option>
-                  <option value="Ligação">Ligação</option>
-                </select>
-              </div>
-              <div class="form-row">
-                <label for="perfil-perfil">Perfil profissional</label>
-                <select id="perfil-perfil" name="perfil">
-                  <option value="">Selecione...</option>
-                  <option value="secretario">Secretário</option>
-                  <option value="tecnico">Técnico</option>
-                  <option value="contador">Contador</option>
-                  <option value="pesquisador">Pesquisador</option>
-                  <option value="cacs">CACS</option>
-                  <option value="cidadao">Cidadão</option>
-                </select>
-              </div>
-              <div class="form-row">
-                <label>Interesses</label>
-                <div id="perfil-interesses" style="margin-top:4px"></div>
-              </div>
-              <p style="color:var(--muted);font-size:13px;margin:4px 0 0">
-                Para alterar algum dado, abra uma solicitação na aba Suporte (tipo "Outros").
-              </p>
-            </div>
-            </fieldset>
-          </form>
+          <div id="perfil-conteudo">Carregando...</div>
         </div>
       </section>
 
