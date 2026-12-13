@@ -769,11 +769,11 @@
               const data = ed.data_publicacao ? new Date(ed.data_publicacao.toDate ? ed.data_publicacao.toDate() : ed.data_publicacao).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' }) : '';
               const extra = String(ed.formato).toLowerCase() === 'extra';
 
-              html += '<div class="trilha-edicao-item" data-nid="' + _esc(ed.id) + '" style="display:flex;align-items:center;gap:12px;padding:14px 16px;' +
+              html += '<div class="trilha-edicao-item" data-nid="' + _esc(ed.id) + '" style="display:flex;align-items:center;gap:8px;padding:14px 16px;' +
                 'background:var(--rs-card2,#162032);border:1px solid var(--rs-borda,#334155);border-radius:10px;margin-bottom:8px;cursor:pointer;transition:all .15s">' +
-                // 🔵 Marcador de lida/não lida MAIOR (14px) com área de toque 44x44px
-                '<span class="trilha-lida-dot" data-nid="' + _esc(ed.id) + '" style="width:14px;height:14px;min-width:14px;min-height:14px;border-radius:50%;background:' + (lida ? 'transparent' : 'var(--azul,#3b82f6)') + ';border:2px solid var(--azul,#3b82f6);flex-shrink:0;cursor:pointer;padding:15px;margin:-15px;display:flex;align-items:center;justify-content:center" title="' + (lida ? 'Marcar como não lida' : 'Marcar como lida') + '">' +
-                  '<span style="width:14px;height:14px;border-radius:50%;background:' + (lida ? 'transparent' : 'var(--azul,#3b82f6)') + ';border:2px solid var(--azul,#3b82f6)"></span>' +
+                // 🔵 Marcador lida/não lida — wrapper invisível 44×44px (área de toque mobile) + círculo visual 14px
+                '<span class="trilha-lida-dot" data-nid="' + _esc(ed.id) + '" title="' + (lida ? 'Marcar como não lida' : 'Marcar como lida') + '" style="display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;flex-shrink:0;cursor:pointer;margin:-10px 0 -10px -10px;padding:10px">' +
+                  '<span style="width:14px;height:14px;border-radius:50%;background:' + (lida ? 'transparent' : 'var(--azul,#3b82f6)') + ';border:2px solid var(--azul,#3b82f6);display:block"></span>' +
                 '</span>' +
                 '<div style="flex:1;min-width:0">' +
                   '<div style="font-size:14px;font-weight:600;color:var(--rs-text,#f1f5f9);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + _esc(titulo) + '</div>' +
