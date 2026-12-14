@@ -281,17 +281,11 @@
         <div id="rs-menu-total-badge" style="display:none">0</div>
       </button>
       <div id="rs-menu-dropdown" role="menu">
-        ${isAssinante ? `
-          <button class="rs-menu-item" id="rs-menu-trilha"
-            style="background:#0A3D62" role="menuitem">
-            <span class="rs-menu-item-icon">🗺️</span>
-            <span class="rs-menu-item-label">Minha Trilha</span>
-          </button>` : `
-          <button class="rs-menu-item" id="rs-menu-edicoes"
-            style="background:#0A3D62" role="menuitem">
-            <span class="rs-menu-item-icon">📚</span>
-            <span class="rs-menu-item-label">RadarTeca</span>
-          </button>`}
+        <button class="rs-menu-item" id="rs-menu-trilha"
+          style="background:#0A3D62" role="menuitem">
+          <span class="rs-menu-item-icon">🗺️</span>
+          <span class="rs-menu-item-label">${isAssinante ? 'Minha Trilha' : 'Trilha'}</span>
+        </button>
         <button class="rs-menu-item" id="rs-menu-alertas"
           style="background:#1e4d78" role="menuitem">
           <span class="rs-menu-item-icon">🔔</span>
@@ -343,21 +337,14 @@
     document.getElementById('rs-menu-overlay')
       ?.addEventListener('click', _fecharMenu);
 
-    // 🗺️ Minha Trilha — apenas para assinantes
+    // 🗺️ Trilha — assinante (com validação de sessão) ou vitrine para leads
     document.getElementById('rs-menu-trilha')
       ?.addEventListener('click', async () => {
         _fecharMenu();
-        if (typeof window._checarSessaoCritica === 'function') {
+        if (window._radarUser?.segmento === 'assinante' && typeof window._checarSessaoCritica === 'function') {
           if (!(await window._checarSessaoCritica())) return;
         }
         window.dispatchEvent(new CustomEvent('rs:abrirTrilha'));
-      });
-
-    // 📚 Edições (RadarTeca) — apenas para leads
-    document.getElementById('rs-menu-edicoes')
-      ?.addEventListener('click', () => {
-        _fecharMenu();
-        window.dispatchEvent(new CustomEvent('rs:abrirEdicoes'));
       });
 
     // 🔔 Sentinela — COM VALIDAÇÃO DE SESSÃO
@@ -715,15 +702,6 @@
     if (e.data?.tipo === 'rs:sessaoInvalida') {
       _fecharModalLogin();
       if (typeof window._checarSessaoCritica === 'function') window._checarSessaoCritica();
-      return;
-    }
-
-    // Painel pediu para ler uma edição: fecha o modal e abre a edição no app
-    if (e.data?.tipo === 'rs:abrirEdicao') {
-      const id = String(e.data?.newsletterId || '');
-      if (!/^[\w-]{1,100}$/.test(id)) return;
-      _fecharModalLogin();
-      if (typeof window.navegarParaEdicao === 'function') window.navegarParaEdicao(id);
       return;
     }
   });

@@ -2121,7 +2121,7 @@ async function _tentarModoAssinante(dadosSessao) {
     }
 
     iniciarChatFAB(newsletter, sessao.uid, acesso);
-    iniciarDrawer(newsletter);
+    iniciarContextoApp(newsletter);
     verificarEdicaoMaisRecente(newsletter);
 
     return true;
@@ -2703,7 +2703,7 @@ async function VerNewsletterComToken() {
           }
 
           // Resolve tipos_selecionados → tiposInclusos (id+nome+icone), gravado no localStorage
-          // pra evitar query a cada abertura do drawer de edições (ver iniciarDrawer)
+          // pra evitar query a cada abertura do drawer de edições (ver iniciarContextoApp)
           const tiposIds = Array.isArray(assinaturaData.tipos_selecionados)
             ? assinaturaData.tipos_selecionados.map(String)
             : [];
@@ -2819,7 +2819,7 @@ async function VerNewsletterComToken() {
     iniciarChatFAB(newsletter, uid, acesso);
 
     // 13. Iniciar drawer (após app visível)
-    iniciarDrawer(newsletter);
+    iniciarContextoApp(newsletter);
 
     // 14. Notificação de edição mais recente (somente assinante)
     if (segmento === 'assinantes') {
@@ -3075,47 +3075,11 @@ if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', carregarTema);
 }
 // ══════════════════════════════════════════════════════════════════════════
-// DRAWER DE NAVEGAÇÃO DE EDIÇÕES
+// CONTEXTO DO APP E NAVEGAÇÃO ENTRE EDIÇÕES
 // ══════════════════════════════════════════════════════════════════════════
 
-// ─── Estado do drawer ────────────────────────────────────────────────────────
-const _drawer = {
-  aberto: false,
-  nivel: 1,          // 1 = tipos, 2 = edições do tipo
-  tipoAtivo: null,       // { id, nome, icone }
-  edicaoAtual: null,       // id da edição sendo lida
-  tipoAtual: null,       // tipo da edição sendo lida
-  edicoesCache: {},         // { [tipoId]: [array de edições] } — memória de sessão
-  contadores: [],         // refs dos setInterval dos contadores regressivos
-  filtroLidas: 'todas',
-  termoBusca: '',
-};
-
-let _tiposCache = null;
-
-async function _getTipos() {
-  if (_tiposCache) return _tiposCache;
-
-  const snap = await db.collection('tipo_newsletters')
-    .where('is_newsletter', '==', true)
-    .get();
-
-  _tiposCache = snap.docs.map(d => ({
-    id: d.id,
-    nome: d.data().nome || d.id,
-    icone: d.data().icone || '📰',
-  }));
-
-  return _tiposCache;
-}
-
-// ─── Verificar acesso do assinante a um tipo ─────────────────────────────────
-function _assinanteTemAcesso(tipoId) {
-  const ctx = _getCtx();
-  if (!ctx || ctx.segmento !== 'assinante') return false;
-  // Normaliza para String para evitar mismatch number vs string do Firestore
-  return (_drawer.tiposInclusos || []).map(String).includes(String(tipoId));
-}
+// ─── Edição que está sendo lida (usada por navegarParaEdicao) ────────────────
+let _edicaoAtualId = null;
 
 // ─── Contexto de identidade ──────────────────────────────────────────────────
 function _getCtx() {
@@ -3152,7 +3116,7 @@ function _abrirCalendario() {
   const temAcesso = !!features.calendario          // assinante com feature ativa
     || (window._leadAcessoProTemp === true); // lead com acesso pro temp
   if (!temAcesso) {
-    _solicitarUpgrade('calendario', isAssinante);
+    _solicitarUpgrade('calendario', window._radarUser?.segmento === 'assinante');
     return;
   }
 
@@ -3212,8 +3176,8 @@ function _abrirCalendario() {
   }
 }
 
-// ─── Inicializar drawer ──────────────────────────────────────────────────────
-async function iniciarDrawer(newsletter) {
+// ─── Inicializar contexto do app ─────────────────────────────────────────────
+async function iniciarContextoApp(newsletter) {
   // Salvar contexto de identidade no sessionStorage (proteção contra reload)
   if (window._radarUser) {
     try {
@@ -3229,19 +3193,9 @@ async function iniciarDrawer(newsletter) {
   }
 
   // Guardar referência da edição atual
-  _drawer.edicaoAtual = newsletter.id;
-  _drawer.tipoAtual = newsletter.Tipo || newsletter.tipo || null;
-
-  // Tipos inclusos: lidos do contexto já resolvido no boot (publicarRadarUser),
-  // sem query ao Firestore a cada abertura do drawer.
-  const ctx = _getCtx();
-  if (ctx && ctx.segmento === 'assinante') {
-    _drawer.tiposInclusos = (ctx.tiposInclusos || []).map(t => String(t.id));
-  }
+  _edicaoAtualId = newsletter.id;
 
   // Registrar event listeners
-  window.addEventListener('rs:abrirEdicoes', abrirDrawer);
-
   window.addEventListener('rs:abrirCalendario', _abrirCalendario);
 
   window.addEventListener('rs:abrirParecerFundeb', _abrirParecerFundeb);
@@ -3255,600 +3209,14 @@ async function iniciarDrawer(newsletter) {
     this.dataset.sessaoOk = '1';
     this.click(); // re-dispara com flag de aprovado
   }, true); // capture=true: intercepta antes do handler do menu
-  document.getElementById('rs-drawer-overlay')
-    ?.addEventListener('click', fecharDrawer);
-  document.getElementById('rs-drawer-fechar')
-    ?.addEventListener('click', fecharDrawer);
-  document.getElementById('rs-drawer-voltar')
-    ?.addEventListener('click', voltarParaTipos);
-
-  // Swipe para fechar (mobile)
-  _initSwipeFechar();
 }
-
-// ─── Swipe para fechar ───────────────────────────────────────────────────────
-function _initSwipeFechar() {
-  const panel = document.getElementById('rs-drawer-panel');
-  if (!panel) return;
-  let startX = 0;
-  panel.addEventListener('touchstart', e => { startX = e.touches[0].clientX; }, { passive: true });
-  panel.addEventListener('touchend', e => {
-    if (e.changedTouches[0].clientX - startX > 60) fecharDrawer();
-  }, { passive: true });
-}
-
-// ─── Abrir / fechar drawer ───────────────────────────────────────────────────
-async function abrirDrawer() {
-  // 🔒 Validação Crítica: Se a sessão caiu, não abre o drawer
-  if (!(await _checarSessaoCritica())) return;
-
-  const ctx = _getCtx();
-  const overlay = document.getElementById('rs-drawer-overlay');
-  const panel = document.getElementById('rs-drawer-panel');
-  if (!overlay || !panel) return;
-
-  // Edge case: sem identificação
-  if (!ctx) {
-    _renderDrawerSemContexto();
-    overlay.classList.add('rs-drawer-show');
-    panel.classList.add('rs-drawer-show');
-    _drawer.aberto = true;
-    document.body.style.overflow = 'hidden';
-    return;
-  }
-  overlay.classList.add('rs-drawer-show');
-  panel.classList.add('rs-drawer-show');
-  _drawer.aberto = true;
-  document.body.style.overflow = 'hidden';
-  _renderNivel1();
-}
-
-function fecharDrawer() {
-  document.getElementById('rs-drawer-overlay')?.classList.remove('rs-drawer-show');
-  document.getElementById('rs-drawer-panel')?.classList.remove('rs-drawer-show');
-  _drawer.aberto = false;
-  document.body.style.overflow = '';
-  _limparContadores();
-}
-
-// ─── Edge case sem contexto ──────────────────────────────────────────────────
-function _renderDrawerSemContexto() {
-  _setDrawerHeader('Edições', false);
-  document.getElementById('rs-drawer-body').innerHTML = `
-    <div style="padding:32px 20px;text-align:center;color:var(--rs-muted)">
-      <div style="font-size:40px;margin-bottom:16px">📬</div>
-      <p style="font-size:14px;line-height:1.7;margin-bottom:20px">
-        Para navegar pelas edições, acesse o link enviado para seu e-mail.
-      </p>
-      <p style="font-size:13px;line-height:1.6">
-        Quer conhecer todos os nossos produtos?<br>
-        <a href="https://radarsiope.com.br" target="_blank" rel="noopener"
-           style="color:var(--azul);font-weight:700">Visite radarsiope.com.br →</a>
-      </p>
-    </div>`;
-}
-
-// ─── Nível 1 — lista de tipos ────────────────────────────────────────────────
-async function _renderNivel1() {
-  _drawer.nivel = 1;
-  _setDrawerHeader('Acervo RadarTeca', false);
-  const body = document.getElementById('rs-drawer-body');
-  body.innerHTML = `
-    <div style="padding:20px;text-align:center;color:var(--rs-muted);font-size:13px">
-      <div class="rs-spinner" style="margin:0 auto 12px;width:24px;height:24px;border-width:2px"></div>
-      Carregando tipos…
-    </div>`;
-
-  let tipos;
-  try {
-    tipos = await _getTipos();
-  } catch (e) {
-    body.innerHTML = `<div style="padding:24px;text-align:center;color:var(--rs-muted);font-size:13px">
-      Não foi possível carregar os tipos.</div>`;
-    return;
-  }
-
-  const ctx = _getCtx();
-  const isAssinante = ctx?.segmento === 'assinante';
-
-  const cards = tipos.map(tipo => {
-    const temAcesso = !isAssinante || _assinanteTemAcesso(tipo.id);
-    const isTipoAtual = tipo.id === _drawer.tipoAtual;
-    return `
-      <button class="rs-drawer-tipo-card ${isTipoAtual ? 'rs-drawer-tipo-atual' : ''}"
-              onclick="abrirTipo('${_esc(tipo.id)}','${_esc(tipo.nome)}','${_esc(tipo.icone)}')"
-              type="button">
-        <span class="rs-drawer-tipo-icone">${tipo.icone}</span>
-        <span class="rs-drawer-tipo-nome">${_esc(tipo.nome)}</span>
-        ${isTipoAtual ? '<span class="rs-drawer-tipo-badge">lendo agora</span>' : ''}
-        ${!temAcesso ? '<span class="rs-drawer-lock" title="Não incluso no plano">🔒</span>' : '<span class="rs-drawer-chevron">›</span>'}
-      </button>`;
-  }).join('');
-
-  body.innerHTML = `<div class="rs-drawer-tipos-lista">${cards}</div>`;
-}
-
-// ─── Nível 2 — lista de edições do tipo ─────────────────────────────────────
-async function abrirTipo(tipoId, tipoNome, tipoIcone) {
-  _drawer.nivel = 2;
-  _drawer.tipoAtivo = { id: tipoId, nome: tipoNome, icone: tipoIcone };
-  _setDrawerHeader(`${tipoIcone} ${tipoNome}`, true);
-  _limparContadores();
-
-  const body = document.getElementById('rs-drawer-body');
-  body.innerHTML = `
-    <div style="padding:20px;text-align:center;color:var(--rs-muted);font-size:13px">
-      <div class="rs-spinner" style="margin:0 auto 12px;width:24px;height:24px;border-width:2px"></div>
-      Carregando edições…
-    </div>`;
-
-  const ctx = _getCtx();
-  const isAssinante = ctx?.segmento === 'assinante';
-  const temAcesso = !isAssinante || _assinanteTemAcesso(tipoId);
-
-  // Cabeçalho de up-sell para assinante sem acesso ao tipo
-  const upSellBanner = (!isAssinante || temAcesso) ? '' : `
-    <div class="rs-drawer-upsell">
-      🔒 Este tipo não está no seu plano atual.<br>
-      <a href="/capturaLead.html" style="color:var(--azul);font-weight:700">
-        Entre em contato para fazer upgrade →
-      </a>
-    </div>`;
-
-  // Buscar edições (cache de memória por sessão)
-  let edicoes = _drawer.edicoesCache[tipoId];
-  if (!edicoes) {
-    try {
-      if (isAssinante) {
-        // Assinante: todas as edições publicadas do tipo (o drip é aplicado adiante, em memória)
-        const snap = await db.collection('newsletters')
-          .where('tipo', '==', tipoId)
-          .where('enviada', '==', true)
-          .orderBy('data_publicacao', 'desc')
-          .get();
-        edicoes = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      } else {
-        // Lead: só a vitrine + extras do tipo (consultas só com igualdade)
-        const [snapVitrine, snapExtras] = await Promise.all([
-          db.collection('newsletters')
-            .where('tipo', '==', tipoId)
-            .where('enviada', '==', true)
-            .where('vitrine_leads', '==', true)
-            .limit(1)
-            .get(),
-          db.collection('newsletters')
-            .where('tipo', '==', tipoId)
-            .where('enviada', '==', true)
-            .where('formato', '==', 'extra')
-            .get(),
-        ]);
-        const mapa = {};
-        [...snapVitrine.docs, ...snapExtras.docs].forEach(d => { mapa[d.id] = { id: d.id, ...d.data() }; });
-        const _ms = x => x?.data_publicacao?.toMillis?.() || 0;
-        edicoes = Object.values(mapa).sort((a, b) => _ms(b) - _ms(a));
-      }
-      _drawer.edicoesCache[tipoId] = edicoes;
-    } catch (e) {
-      body.innerHTML = `${upSellBanner}
-        <div style="padding:24px;text-align:center;color:var(--rs-muted);font-size:13px">
-          Não foi possível carregar as edições.</div>`;
-      return;
-    }
-  }
-
-  // Para leads: buscar envios recebidos para cruzar com as edições
-  let enviosLead = {};
-  if (!isAssinante && ctx?.uid) {
-    try {
-      const { data } = await window.supabase
-        .from('leads_envios')
-        .select('newsletter_id, expira_em, acessos_totais')
-        .eq('lead_id', ctx.uid)
-        .in('newsletter_id', edicoes.map(e => e.id));
-      if (data) {
-        data.forEach(row => { enviosLead[row.newsletter_id] = row; });
-      }
-    } catch (e) { /* não fatal — trata como não recebido */ }
-  }
-
-  // Para leads: exibir apenas edições que foram enviadas a ele E ainda com expira_em vigente
-  const _uid = ctx?.uid;
-  let edicoesVisiveis;
-
-  if (isAssinante) {
-    // Drip semanal: filtra pelo numero/formato antes de aplicar filtro lidas
-    const dataAtivacao = (() => {
-      try {
-        const sess = JSON.parse(localStorage.getItem('rs_pwa_session') || '{}');
-        return sess.data_ativacao ? new Date(sess.data_ativacao) : null;
-      } catch { return null; }
-    })();
-
-    const filtro = _drawer.filtroLidas || 'todas';
-    edicoesVisiveis = edicoes.filter(ed => {
-      if (!_edicaoLiberadaParaAssinante(ed, dataAtivacao)) return false;
-      const lida = _edicaoLida(_uid, ed.id);
-      if (filtro === 'lidas') return lida;
-      if (filtro === 'nao_lidas') return !lida;
-      return true; // 'todas'
-    });
-  } else {
-    // Leads: edição vitrine + extras com envio vigente
-    edicoesVisiveis = edicoes.filter(ed => {
-      if (!_edicaoLiberadaParaLead(ed)) return false;
-      const envio = enviosLead[ed.id];
-      if (!envio) return false;
-      if (envio.expira_em && new Date(envio.expira_em) <= new Date()) return false;
-      return true;
-    });
-  }
-
-  if (isAssinante) {
-    // Favoritos sobem para o topo, ordenados por data de favoritamento (mais recente primeiro)
-    const _favAtual = _getFavs(_uid);
-    edicoesVisiveis.sort((a, b) => {
-      const fa = _favAtual[a.id], fb = _favAtual[b.id];
-      if (fa && !fb) return -1;
-      if (!fa && fb) return 1;
-      if (fa && fb) return (fb.ts || 0) - (fa.ts || 0);
-      return 0;
-    });
-    // Filtrar por termo de busca
-    const _termo = (_drawer.termoBusca || '').trim().toLowerCase();
-    if (_termo) {
-      edicoesVisiveis = edicoesVisiveis.filter(ed => {
-        const t = (ed.titulo || '').toLowerCase();
-        const n = String(ed.numero || ed.edicao || '');
-        return t.includes(_termo) || n.includes(_termo);
-      });
-    }
-  }
-
-  // Renderizar cards
-  const listaHTML = edicoesVisiveis.map(ed => {
-    const isAtual = ed.id === _drawer.edicaoAtual;
-    if (isAssinante) {
-      return _cardEdicaoAssinante(ed, isAtual, temAcesso, _uid);
-    } else {
-      return _cardEdicaoLead(ed, isAtual, enviosLead[ed.id] || null);
-    }
-  }).join('');
-
-  // Mensagem de lista vazia para leads sem edições vigentes
-  const listaOuVazio = (!isAssinante && edicoesVisiveis.length === 0)
-    ? `<div style="padding:32px 20px;text-align:center;color:var(--rs-muted)">
-        <div style="font-size:36px;margin-bottom:12px">📭</div>
-        <p style="font-size:14px;line-height:1.7">Você ainda não possui edições disponíveis.</p>
-      </div>`
-    : `<div class="rs-drawer-edicoes-lista">${listaHTML}</div>`;
-
-  // Rodapé condicional por segmento
-    const rodape = isAssinante
-    ? ''
-    : `<div class="rs-drawer-rodape">
-        <a href="/assinatura.html" style="color:var(--azul);font-size:12px;font-weight:600">
-          📬 Assine para receber todas as edições →
-        </a>
-      </div>`;
-
-  const filtroTabs = isAssinante ? _htmlCabecalhoAssinante(_drawer.filtroLidas || 'todas') : '';
-  body.innerHTML = `${upSellBanner}${filtroTabs}${listaOuVazio}${rodape}`;
-
-  // Iniciar contadores regressivos para leads
-  if (!isAssinante) {
-    edicoesVisiveis.forEach(ed => {
-      const envio = enviosLead[ed.id];
-      if (envio?.expira_em) {
-        iniciarContador(envio.expira_em, `rs-contador-${ed.id}`);
-      }
-    });
-  }
-}
-
-// ─── Card de edição — assinante ──────────────────────────────────────────────
-function _cardEdicaoAssinante(ed, isAtual, temAcesso, uid) {
-  const num = ed.numero || ed.edicao || '';
-  const titulo = _esc(ed.titulo || `Edição ${num}`);
-  const data = _fmtData(ed.data_publicacao);
-  const classeAtual = isAtual ? 'rs-drawer-ed-atual' : '';
-  const bloqueado = !temAcesso;
-  const lida = _edicaoLida(uid, ed.id);
-  const fav = _edicaoFavoritada(uid, ed.id);
-
-  // 🔒 HTML do botão de favorito (consolidado e sem quebras de string)
-  const favHtml = `<button 
-    data-fav-nid="${_esc(ed.id)}" 
-    onclick="event.stopPropagation();toggleFavorito('${_esc(uid || '')}','${_esc(ed.id)}')" 
-    type="button" 
-    title="${fav ? 'Remover dos favoritos' : 'Favoritar edição'}" 
-    style="border:none;background:none;padding:4px 3px;cursor:pointer;font-size:17px;line-height:1;flex-shrink:0;transition:color .2s;color:${fav ? 'var(--amarelo,#F0A500)' : 'var(--rs-muted,#cbd5e1)'};">
-    ${fav ? '★' : '☆'}
-  </button>`;
-
-  // Indicador visual: ponto azul = não lida, anel vazio = lida
-  const dotStyle = `display:inline-block;width:8px;height:8px;border-radius:50%;background:${lida ? 'transparent' : 'var(--azul,#0A3D62)'};border:1.5px solid var(--azul,#0A3D62);flex-shrink:0;margin-top:3px;cursor:pointer;transition:background .2s;`;
-  const dotHtml = `<span data-lida-nid="${_esc(ed.id)}" style="${dotStyle}" title="${lida ? 'Marcar como não lida' : 'Marcar como lida'}" onclick="event.stopPropagation();toggleLida('${_esc(uid || '')}','${_esc(ed.id)}')"></span>`;
-
-  if (bloqueado) {
-    return `<div class="rs-drawer-ed-card rs-drawer-ed-bloqueado">
-      <div class="rs-drawer-ed-info">
-        <div class="rs-drawer-ed-titulo">${titulo}</div>
-        <div class="rs-drawer-ed-data">${data}${num ? ` · Ed. ${num}` : ''}</div>
-      </div>
-      <span class="rs-drawer-ed-lock">🔒</span>
-    </div>`;
-  }
-
-  // 🔑 Retorno consolidado: garante injeção segura de ${favHtml}
-  return `<div class="rs-drawer-ed-card-wrap" style="display:flex;align-items:center;gap:4px;padding:2px 4px;overflow:visible;">
-  ${dotHtml}
-  <button class="rs-drawer-ed-card ${classeAtual}" style="flex:1;margin:0;min-width:0;" onclick="navegarParaEdicao('${_esc(ed.id)}')" type="button">
-    <div class="rs-drawer-ed-info">
-      <div class="rs-drawer-ed-titulo">${titulo}</div>
-      <div class="rs-drawer-ed-data">
-        ${data}${num ? ` · Ed. ${num}` : ''}
-        ${ed.formato && String(ed.formato).toLowerCase() === 'extra'
-      ? ' <span style="font-size:9px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;background:rgba(245,158,11,.15);color:#d97706;border:1px solid rgba(245,158,11,.3);border-radius:4px;padding:1px 5px;margin-left:6px;vertical-align:middle">⚡ extra</span>'
-      : ''}
-      </div>
-    </div>
-    ${isAtual ? '<span class="rs-drawer-ed-badge-atual">👁 lendo agora</span>' : '<span class="rs-drawer-chevron">›</span>'}
-  </button>
-  ${favHtml}
-</div>`;
-}
-
-function _setFiltroLidas(filtro) {
-  _drawer.filtroLidas = filtro;
-  // Re-renderiza o nível 2 com o novo filtro
-  if (_drawer.tipoAtivo) {
-    abrirTipo(_drawer.tipoAtivo.id, _drawer.tipoAtivo.nome, _drawer.tipoAtivo.icone);
-  }
-}
-window._setFiltroLidas = _setFiltroLidas;
-
-// ─── FAVORITOS ───────────────────────────────────────────────────────────────
-function _getFavKey(uid) { return `rs_favs_${uid || 'anon'}`; }
-
-function _getFavs(uid) {
-  try { return JSON.parse(localStorage.getItem(_getFavKey(uid)) || '{}'); }
-  catch { return {}; }
-}
-
-function _salvarFavs(uid, favs) {
-  try { localStorage.setItem(_getFavKey(uid), JSON.stringify(favs)); }
-  catch { /* ignora se localStorage bloqueado */ }
-}
-
-function _edicaoFavoritada(uid, nid) {
-  return !!_getFavs(uid)[nid];
-}
-
-function toggleFavorito(uid, nid) {
-  const favs = _getFavs(uid);
-  if (favs[nid]) {
-    delete favs[nid];
-  } else {
-    favs[nid] = { ts: Date.now() };
-  }
-  _salvarFavs(uid, favs);
-  // Re-renderiza o drawer para refletir nova ordenação
-  if (_drawer?.aberto && _drawer.nivel === 2 && _drawer.tipoAtivo) {
-    abrirTipo(_drawer.tipoAtivo.id, _drawer.tipoAtivo.nome, _drawer.tipoAtivo.icone);
-  }
-}
-window.toggleFavorito = toggleFavorito;
 
 // ─── CABEÇALHO COMBINADO (busca + filtro lidas) ──────────────────────────────
 // Sticky único evita sobreposição entre dois elementos posicionados.
 
-function _htmlCabecalhoAssinante(filtroAtivo) {
-  const val = _esc(_drawer.termoBusca || '');
-  const tabs = [
-    { key: 'todas', label: 'Todas' },
-    { key: 'nao_lidas', label: 'Não lidas' },
-    { key: 'lidas', label: 'Lidas' },
-  ];
-  const tabsHtml = tabs.map(t => `
-    <button onclick="_setFiltroLidas('${t.key}')"
-            style="flex:1;padding:5px 0;font-size:11px;
-                   font-weight:${t.key === filtroAtivo ? '700' : '500'};
-                   border:none;cursor:pointer;border-radius:6px;
-                   background:${t.key === filtroAtivo ? 'var(--azul,#0A3D62)' : 'transparent'};
-                   color:${t.key === filtroAtivo ? '#fff' : 'var(--rs-muted,#64748b)'};
-                   transition:all .15s"
-            type="button">${t.label}</button>
-  `).join('');
-
-  return `
-    <div style="position:sticky;top:0;z-index:2;background:var(--rs-card);
-                border-bottom:1px solid var(--rs-borda,#e2e8f0);padding:8px 12px">
-      <!-- Campo de busca -->
-      <div style="display:flex;align-items:center;gap:6px;
-                  background:var(--rs-bg,#f8fafc);border:1px solid var(--rs-borda,#e2e8f0);
-                  border-radius:8px;padding:5px 10px;margin-bottom:8px">
-        <span style="color:var(--rs-muted,#94a3b8);font-size:13px;flex-shrink:0">🔍</span>
-        <input id="rs-busca-edicao" type="text"
-               placeholder="Buscar por título…"
-               value="${val}"
-               style="flex:1;border:none;background:transparent;font-size:13px;
-                      color:var(--rs-texto,#0f172a);outline:none;min-width:0"
-               oninput="_setBusca(this.value)"
-               autocomplete="off" autocorrect="off" spellcheck="false"/>
-        ${val ? `<button onclick="_setBusca('')" type="button"
-                   aria-label="Limpar busca"
-                   style="border:none;background:none;padding:0;cursor:pointer;
-                          font-size:14px;line-height:1;color:var(--rs-muted,#94a3b8)">✕</button>` : ''}
-      </div>
-      <!-- Tabs lidas / não lidas -->
-      <div style="display:flex;gap:4px">${tabsHtml}</div>
-    </div>`;
-}
-
-// ─── BUSCA: atualizar estado e re-renderizar ─────────────────────────────────
-function _setBusca(termo) {
-  _drawer.termoBusca = termo;
-  if (_drawer.tipoAtivo) {
-    abrirTipo(_drawer.tipoAtivo.id, _drawer.tipoAtivo.nome, _drawer.tipoAtivo.icone);
-    // Restaura foco + posição do cursor no input após re-renderização
-    requestAnimationFrame(() => {
-      const inp = document.getElementById('rs-busca-edicao');
-      if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
-    });
-  }
-}
-window._setBusca = _setBusca;
-
-// ─── Card de edição — lead ───────────────────────────────────────────────────
-function _cardEdicaoLead(ed, isAtual, envio) {
-  const num = ed.numero || ed.edicao || '';
-  const titulo = _esc(ed.titulo || `Edição ${num}`);
-  const data = _fmtData(ed.data_publicacao);
-
-  // Sem envio = edição nunca recebida
-  if (!envio) {
-    return `
-      <div class="rs-drawer-ed-card rs-drawer-ed-naorecebida">
-        <div class="rs-drawer-ed-info">
-          <div class="rs-drawer-ed-titulo">${titulo}</div>
-          <div class="rs-drawer-ed-data">${data}${num ? ` · Ed. ${num}` : ''}</div>
-          <div class="rs-drawer-ed-cta-text">Assine para receber esta e todas as próximas edições</div>
-        </div>
-        <span class="rs-drawer-ed-lock">🔒</span>
-      </div>`;
-  }
-
-  const expira = envio.expira_em ? new Date(envio.expira_em) : null;
-  const agora = new Date();
-  const expirou = expira && agora > expira;
-  const expira2h = expira && !expirou && (expira - agora) < 2 * 60 * 60 * 1000;
-
-  // Acesso expirado
-  if (expirou) {
-    const horas = ed.acesso_pro_horas || 24;
-    return `
-      <div class="rs-drawer-ed-card rs-drawer-ed-expirada"
-           onclick="_mostrarExpirado('${_esc(ed.id)}','${titulo}',${horas})">
-        <div class="rs-drawer-ed-info">
-          <div class="rs-drawer-ed-titulo">${titulo}</div>
-          <div class="rs-drawer-ed-data">${data}${num ? ` · Ed. ${num}` : ''}</div>
-          <div class="rs-drawer-ed-status rs-drawer-ed-status-exp">⏰ Acesso expirado</div>
-        </div>
-        <span class="rs-drawer-chevron" style="opacity:.4">›</span>
-      </div>`;
-  }
-
-  // Acesso ativo (normal ou expirando)
-  const classeExpirando = expira2h ? 'rs-drawer-ed-expirando' : '';
-  const badgeExpirando = expira2h
-    ? '<div class="rs-drawer-ed-status rs-drawer-ed-status-warn">⚠️ Expira em breve</div>'
-    : '';
-  const contadorHTML = expira
-    ? `<div class="rs-drawer-ed-contador" id="rs-contador-${_esc(ed.id)}">—</div>`
-    : '';
-
-  return `
-    <button class="rs-drawer-ed-card rs-drawer-ed-ativa ${classeExpirando} ${isAtual ? 'rs-drawer-ed-atual' : ''}"
-            onclick="navegarParaEdicao('${_esc(ed.id)}')"
-            type="button">
-      <div class="rs-drawer-ed-info">
-        <div class="rs-drawer-ed-titulo">${titulo}</div>
-      <div class="rs-drawer-ed-data">
-        ${data}${num ? ` · Ed. ${num}` : ''}
-        ${ed.formato && String(ed.formato).toLowerCase() === 'extra'
-      ? ' <span style="font-size:9px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;background:rgba(245,158,11,.15);color:#d97706;border:1px solid rgba(245,158,11,.3);border-radius:4px;padding:1px 5px;margin-left:6px;vertical-align:middle">⚡ extra</span>'
-      : ''}
-      </div>
-        ${badgeExpirando}
-        ${contadorHTML}
-      </div>
-      ${isAtual
-      ? '<span class="rs-drawer-ed-badge-atual">👁 lendo agora</span>'
-      : '<span class="rs-drawer-chevron">›</span>'}
-    </button>`;
-}
-
-// ─── Modal de edição expirada ────────────────────────────────────────────────
-function _mostrarExpirado(edicaoId, titulo, horas) {
-  const modal = document.getElementById('rs-drawer-modal-expirado');
-  if (!modal) return;
-  document.getElementById('rs-modal-exp-titulo').textContent = titulo;
-  document.getElementById('rs-modal-exp-horas').textContent = horas;
-  modal.classList.add('rs-drawer-show');
-}
-
-// ─── Voltar para nível 1 ─────────────────────────────────────────────────────
-function voltarParaTipos() {
-  _limparContadores();
-  _drawer.termoBusca = '';
-  _renderNivel1();
-}
-
-// ─── Utilitários de drawer ───────────────────────────────────────────────────
-function _setDrawerHeader(titulo, mostrarVoltar) {
-  const el = document.getElementById('rs-drawer-titulo');
-  const btnVoltar = document.getElementById('rs-drawer-voltar');
-  if (el) el.textContent = titulo;
-  if (btnVoltar) btnVoltar.style.display = mostrarVoltar ? 'flex' : 'none';
-}
-
-function _limparContadores() {
-  _drawer.contadores.forEach(id => clearInterval(id));
-  _drawer.contadores = [];
-}
-
-// ─── Contador regressivo ─────────────────────────────────────────────────────
-function iniciarContador(expiraEm, elementId) {
-  const expira = new Date(expiraEm);
-
-  function atualizar() {
-    const el = document.getElementById(elementId);
-    if (!el) { clearInterval(intervId); return; }
-
-    const diff = expira - Date.now();
-    if (diff <= 0) {
-      el.textContent = 'Acesso expirado';
-      el.style.color = 'var(--vermelho)';
-      clearInterval(intervId);
-      // Atualizar o card para estado expirado
-      const card = el.closest('.rs-drawer-ed-ativa');
-      if (card) {
-        card.classList.remove('rs-drawer-ed-ativa', 'rs-drawer-ed-expirando');
-        card.classList.add('rs-drawer-ed-expirada');
-      }
-      return;
-    }
-
-    const h = Math.floor(diff / 3600000);
-    const m = Math.floor((diff % 3600000) / 60000);
-    const s = Math.floor((diff % 60000) / 1000);
-
-    if (h > 0) {
-      el.textContent = `Acesso em ${h}h ${String(m).padStart(2, '0')}m`;
-      el.style.color = 'var(--verde)';
-    } else if (m >= 10) {
-      el.textContent = `Expira em ${m}:${String(s).padStart(2, '0')}`;
-      el.style.color = 'var(--amarelo)';
-    } else {
-      el.textContent = `⚠ Expira em ${m}:${String(s).padStart(2, '0')}`;
-      el.style.color = 'var(--vermelho)';
-      el.style.animation = 'rs-pulso .8s ease infinite';
-    }
-  }
-
-  atualizar();
-  const intervId = setInterval(atualizar, 1000);
-  _drawer.contadores.push(intervId);
-}
-
 // ─── Navegar para edição via drawer ─────────────────────────────────────────
 async function navegarParaEdicao(edicaoId) {
-  if (edicaoId === _drawer.edicaoAtual) {
-    fecharDrawer();
-    return;
-  }
-
-  fecharDrawer();
+  if (edicaoId === _edicaoAtualId) return;
 
   // 🔒 Validação Crítica: Garante que a sessão ainda é válida antes de carregar nova edição
   if (!(await _checarSessaoCritica())) return;
@@ -3928,9 +3296,8 @@ async function navegarParaEdicao(edicaoId) {
 
     window._newsletterAtual = newsletter;
 
-    // Atualizar edição atual no estado do drawer
-    _drawer.edicaoAtual = edicaoId;
-    _drawer.tipoAtual = newsletter.Tipo || newsletter.tipo || null;
+    // Atualizar a edição atual
+    _edicaoAtualId = edicaoId;
 
     // Limpar inline styles que possam ter sido aplicados pelo modo alerta
     // (el.style.display = 'none' tem prioridade sobre classes CSS como .visivel)
@@ -4068,14 +3435,7 @@ async function verificarEdicaoMaisRecente(newsletter) {
   } catch (e) { /* não fatal */ }
 }
 
-// ─── Expor globalmente ───────────────────────────────────────────────────────
-window.abrirDrawer = abrirDrawer;
-window.fecharDrawer = fecharDrawer;
-window.abrirTipo = abrirTipo;
-window.voltarParaTipos = voltarParaTipos;
 window.navegarParaEdicao = navegarParaEdicao;
-window._mostrarExpirado = _mostrarExpirado;
-
 // ══════════════════════════════════════════════════════════════════════════
 // FEEDBACK (integrado ao bloco de reações)
 // ══════════════════════════════════════════════════════════════════════════
@@ -5163,44 +4523,12 @@ function marcarLida(uid, nid, manual = false) {
   _atualizarIndicadorCard(nid, true);
 }
 
-// Desmarca como lida (só manual)
-function desmarcarLida(uid, nid) {
-  const lidas = _getLidas(uid);
-  delete lidas[nid];
-  _salvarLidas(uid, lidas);
-  _atualizarIndicadorCard(nid, false);
-}
-
-// Toggle lida/não lida
-function toggleLida(uid, nid) {
-  if (_edicaoLida(uid, nid)) {
-    desmarcarLida(uid, nid);
-  } else {
-    marcarLida(uid, nid, true);
-  }
-  // Atualiza o drawer se estiver aberto
-  if (_drawer?.aberto) {
-    _atualizarIndicadoresDrawer(uid);
-  }
-}
-window.toggleLida = toggleLida;
-
 // Atualiza visualmente o indicador de um card específico (sem re-renderizar tudo)
 function _atualizarIndicadorCard(nid, lida) {
   const dot = document.querySelector(`[data-lida-nid="${nid}"]`);
   if (!dot) return;
   dot.style.background = lida ? 'transparent' : 'var(--azul, #0A3D62)';
   dot.title = lida ? 'Marcar como não lida' : 'Marcar como lida';
-}
-
-// Re-aplica indicadores em todos os cards visíveis no drawer
-function _atualizarIndicadoresDrawer(uid) {
-  const lidas = _getLidas(uid);
-  document.querySelectorAll('[data-lida-nid]').forEach(dot => {
-    const nid = dot.dataset.lidaNid;
-    const lida = !!lidas[nid];
-    dot.style.background = lida ? 'transparent' : 'var(--azul, #0A3D62)';
-  });
 }
 
 

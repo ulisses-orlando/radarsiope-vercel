@@ -218,14 +218,15 @@
   }
 
   async function _abrir() {
-    if (typeof window._checarSessaoCritica === 'function') {
-      if (!(await window._checarSessaoCritica())) return;
-    }
     let sessao;
     try { sessao = JSON.parse(localStorage.getItem('rs_pwa_session') || '{}'); } catch (e) { sessao = {}; }
+    // Lead / visitante: trilha em modo vitrine (tudo travado + convite para assinar)
     if (!sessao.uid || sessao.segmento !== 'assinante') {
-      console.warn('[Trilha] Usuário não é assinante');
+      _renderizarPainel({ vitrine: true });
       return;
+    }
+    if (typeof window._checarSessaoCritica === 'function') {
+      if (!(await window._checarSessaoCritica())) return;
     }
     try { _quizResumo = await _buscarQuizResumo(sessao.uid); }
     catch (e) { console.warn('[Trilha] Falha ao buscar quiz-resumo-geral:', e); _quizResumo = null; }
@@ -288,6 +289,11 @@
   async function _renderizarConteudo(sessao) {
     const container = document.getElementById('rs-trilha-container');
     if (!container) return;
+    // Vitrine (lead/visitante): sem alternância Trilha/Lista e sem nenhuma ação
+    document.querySelectorAll('#rs-trilha-fullscreen .rs-trilha-modo-btn').forEach(function (b) {
+      b.parentElement.style.display = sessao.vitrine ? 'none' : 'flex';
+    });
+    if (sessao.vitrine) { await _renderizarVitrine(container); return; }
     container.innerHTML = '<div class="rs-trilha-loading"><div class="rs-trilha-loading-icon">🗺️</div><div>Carregando sua trilha...</div></div>';
     try {
       const dataAtivacao = sessao.data_ativacao ? new Date(sessao.data_ativacao) : null;
@@ -318,6 +324,50 @@
     } catch (err) {
       console.error('[Trilha] Erro ao renderizar:', err);
       container.innerHTML = '<div class="rs-trilha-erro"><div style="font-size:40px;margin-bottom:16px">❌</div><div>Erro ao carregar a trilha.</div><div style="font-size:12px;margin-top:8px;opacity:0.7">' + _esc(err.message) + '</div></div>';
+    }
+  }
+
+  // ═══════ MODO VITRINE (lead / visitante): tudo travado + convite para assinar ═══════
+  async function _renderizarVitrine(container) {
+    container.innerHTML = '<div class="rs-trilha-loading"><div class="rs-trilha-loading-icon">🗺️</div><div>Carregando a trilha...</div></div>';
+    try {
+      const todas = await _buscarTodasEdicoes();
+      let tipos = [];
+      if (window.db) {
+        const snap = await window.db.collection('tipo_newsletters').where('is_newsletter', '==', true).get();
+        tipos = snap.docs.map(function (d) {
+          return { id: d.id, nome: d.data().nome || d.id, icone: d.data().icone || '📰' };
+        });
+      }
+      const cta = function (margem) {
+        return '<div class="rs-cta rs-cta-lead" style="margin:' + margem + '">' +
+          '<h3>🔒 Conteúdo exclusivo para assinantes</h3>' +
+          '<p>Assine para liberar toda a trilha: todas as edições, com acesso permanente.</p>' +
+          '<a href="/assinatura.html" class="rs-cta-btn">Assinar agora →</a></div>';
+      };
+      let html = cta('0 0 24px');
+      tipos.forEach(function (tipo) {
+        const edicoes = _filtrarPorTipo(todas, tipo.id);
+        if (!edicoes.length) return;
+        html += '<div class="rs-trilha-tipo-section">' +
+          '<div class="rs-trilha-tipo-header">' +
+          '<span class="rs-trilha-tipo-icone">' + _esc(_iconeDoTipo(tipo)) + '</span>' +
+          '<span class="rs-trilha-tipo-nome">' + _esc(tipo.nome) + '</span>' +
+          '<span style="margin-left:auto;font-size:12px;opacity:.7">🔒 ' + edicoes.length + ' edições</span></div>';
+        edicoes.slice(0, 3).forEach(function (ed) {
+          html += '<div style="padding:10px 12px;margin:6px 0;border:1px solid var(--rs-borda,#334155);border-radius:8px;opacity:.65;font-size:13px">🔒 ' +
+            _esc(ed.titulo || ('Edição ' + (ed.edicao || ''))) + '</div>';
+        });
+        if (edicoes.length > 3) {
+          html += '<div style="font-size:12px;opacity:.6;padding:2px 4px">+ ' + (edicoes.length - 3) + ' edições na trilha</div>';
+        }
+        html += '</div>';
+      });
+      html += cta('24px 0 0');
+      container.innerHTML = html;
+    } catch (err) {
+      console.error('[Trilha] Erro na vitrine:', err);
+      container.innerHTML = '<div class="rs-trilha-erro"><div>Erro ao carregar a trilha.</div></div>';
     }
   }
 

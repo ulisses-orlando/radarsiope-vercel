@@ -10,7 +10,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   const uid = usuario.id;
 
   carregarAssinaturas(uid);
-  carregarBibliotecaNewsletters(uid);
   carregarHistoricoSolicitacoes(uid);
 
   const nomeEl = document.getElementById('nome-usuario');
@@ -95,19 +94,6 @@ function fmtStatus(status) {
     atendida: { cor: '#22c55e', icone: '✅', label: 'Atendida' },
   };
   return mapa[String(status).toLowerCase()] || { cor: '#94a3b8', icone: '❔', label: status || '—' };
-}
-
-// Monta URL base64 para o web app (mesma lógica do EnvioLeads)
-function montarUrlWebApp(nid, envioId, uid, assinaturaId, token) {
-  const qs = [
-    `nid=${nid || ''}`,
-    `env=${envioId || ''}`,
-    `uid=${uid || ''}`,
-    assinaturaId ? `assinaturaId=${assinaturaId}` : '',
-    token ? `token=${token}` : '',
-  ].filter(Boolean).join('&');
-  const b64 = btoa(qs);
-  return `https://app.radarsiope.com.br/verNewsletterComToken.html?d=${encodeURIComponent(b64)}`;
 }
 
 // ─── Minhas Assinaturas ───────────────────────────────────────────────────────
@@ -250,179 +236,6 @@ async function carregarAssinaturas(uid) {
   } catch (err) {
     console.error('[assinaturas]', err);
     container.innerHTML = '<p class="erro">Erro ao carregar assinaturas.</p>';
-  }
-}
-
-// ─── Drip: reutiliza a mesma lógica do verNewsletterComToken ─────────────────
-function _edicaoLiberadaParaAssinante(edicao, dataAtivacao) {
-  if (edicao.formato === 'extra') return true;
-  const numero = parseInt(edicao.numero, 10);
-  if (!numero || isNaN(numero)) return true;
-  const msAtivacao = dataAtivacao instanceof Date
-    ? dataAtivacao.getTime()
-    : new Date(dataAtivacao).getTime();
-  const semanasDesdeAtivacao = Math.floor(
-    (Date.now() - msAtivacao) / (7 * 24 * 60 * 60 * 1000)
-  );
-  return numero <= semanasDesdeAtivacao + 1;
-}
-
-// ─── Biblioteca de Newsletters ────────────────────────────────────────────────
-let _bibliotecaNewslettersCache = [];
-
-function _normalizarTexto(txt) {
-  return String(txt || '')
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase().trim();
-}
-
-function toggleResumoNewsletter(nid) {
-  const el = document.getElementById('resumo-' + nid);
-  const btn = document.getElementById('btn-resumo-' + nid);
-  if (!el || !btn) return;
-  const aberto = el.classList.toggle('show');
-  btn.textContent = aberto ? '▲ Ocultar' : '📝 Resumo';
-}
-
-function _renderCardNewsletter(item) {
-  const resumoHtml = item.resumo
-    ? `<p class="nl-card-resumo" id="resumo-${item.nid}">${item.resumo}</p>`
-    : '';
-  const btnResumo = item.resumo
-    ? `<button class="btn-resumo-nl" type="button" id="btn-resumo-${item.nid}"
-         onclick="toggleResumoNewsletter('${item.nid}')">📝 Resumo</button>`
-    : '';
-
-  return `
-    <article class="nl-card">
-      <div class="nl-card-header">
-        <div>
-          <div class="nl-card-edicao">Edição ${item.numero}</div>
-          <div class="nl-card-titulo">${item.titulo}${item.badgeExtra}</div>
-          <div class="nl-card-data">📅 ${item.data}</div>
-        </div>
-      </div>
-      ${resumoHtml}
-      <div class="nl-card-footer">${item.btnAcao}${btnResumo}</div>
-    </article>`;
-}
-
-function filtrarNewsletters(termoBusca) {
-  const container = document.getElementById('biblioteca-tecnica');
-  if (!container) return;
-
-  const termo = _normalizarTexto(termoBusca);
-  const lista = termo
-    ? _bibliotecaNewslettersCache.filter(item =>
-        _normalizarTexto(item.titulo).includes(termo) ||
-        _normalizarTexto(item.resumo).includes(termo))
-    : _bibliotecaNewslettersCache;
-
-  if (!lista.length) {
-    container.innerHTML = termo
-      ? `<p class="empty-state">Nenhuma edição encontrada para "${termoBusca}".</p>`
-      : '<p class="empty-state">Nenhuma edição disponível.</p>';
-    return;
-  }
-
-  container.innerHTML = `<div class="nl-grid">${lista.map(_renderCardNewsletter).join('')}</div>`;
-}
-
-async function carregarBibliotecaNewsletters(uid) {
-  const container = document.getElementById('biblioteca-tecnica');
-  if (!container) return;
-  container.innerHTML = '<p class="loading">Carregando newsletters...</p>';
-
-  try {
-    // Busca assinaturas ativas para obter assinaturaId e tipos_selecionados
-    const assinSnap = await db.collection('usuarios').doc(uid)
-      .collection('assinaturas')
-      .where('status', 'in', ['ativa', 'ativo'])
-      .get();
-
-    if (assinSnap.empty) {
-      _bibliotecaNewslettersCache = [];
-      container.innerHTML = `
-        <div class="empty-state">
-          <div style="font-size:32px">📚</div>
-          <p>Nenhuma assinatura ativa encontrada.</p>
-        </div>`;
-      return;
-    }
-
-    // Usa a primeira assinatura ativa (caso comum — plano único)
-    const assinDoc = assinSnap.docs[0];
-    const assinaturaId = assinDoc.id;
-    const assinData = assinDoc.data();
-    const tiposSel = Array.isArray(assinData.tipos_selecionados)
-      ? assinData.tipos_selecionados.map(String)
-      : [];
-
-    // Busca newsletters publicadas (modelo novo — sem envios)
-    const nlSnap = await db.collection('newsletters')
-      .where('enviada', '==', true)
-      .orderBy('data_publicacao', 'desc')
-      .limit(50)
-      .get();
-
-    if (nlSnap.empty) {
-      _bibliotecaNewslettersCache = [];
-      container.innerHTML = `
-        <div class="empty-state">
-          <div style="font-size:32px">📭</div>
-          <p>Nenhuma edição publicada ainda.</p>
-        </div>`;
-      return;
-    }
-
-    const _noIframe = window.parent !== window;
-
-    // Recupera data_ativacao da sessão para o drip
-    const _sessao = (() => { try { return JSON.parse(localStorage.getItem('rs_pwa_session') || '{}'); } catch { return {}; } })();
-    const _dataAtivacao = _sessao.data_ativacao ? new Date(_sessao.data_ativacao) : null;
-
-    _bibliotecaNewslettersCache = nlSnap.docs
-      .filter(doc => {
-        const nl = doc.data();
-        // Drip semanal
-        if (_dataAtivacao && !_edicaoLiberadaParaAssinante(nl, _dataAtivacao)) return false;
-        // Filtra por tipo se a assinatura tem tipos_selecionados
-        if (!tiposSel.length) return true;
-        const tipo = nl.tipo;
-        return !tipo || tiposSel.includes(String(tipo));
-      })
-      .map(doc => {
-        const nl = doc.data();
-        const nid = doc.id;
-        const titulo = nl.titulo || `Edição ${nl.numero || '—'}`;
-        const resumo = nl.resumo || '';
-        const numero = nl.numero || '—';
-        const data = fmtData(nl.data_publicacao);
-        const badgeExtra = nl.formato === 'extra'
-          ? '<span style="font-size:9px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;background:rgba(245,158,11,.15);color:#d97706;border:1px solid rgba(245,158,11,.3);border-radius:4px;padding:1px 5px;margin-left:6px;vertical-align:middle">⚡ extra</span>'
-          : '';
-
-        // URL sem token e sem envioId — assinante usa sessão
-        const qs = [`nid=${nid}`, `uid=${uid}`, `assinaturaId=${assinaturaId}`].join('&');
-        const url = `https://app.radarsiope.com.br/verNewsletterComToken.html?d=${encodeURIComponent(btoa(qs))}`;
-
-        const btnAcao = _noIframe
-          ? `<button class="btn-ver-nl"
-               onclick="window.parent.postMessage({tipo:'rs:abrirEdicao',newsletterId:'${nid}'}, window.location.origin)">
-               Ler edição →
-             </button>`
-          : `<a href="${url}" class="btn-ver-nl" target="_blank">Ler edição →</a>`;
-
-        return { nid, titulo, resumo, numero, data, badgeExtra, btnAcao };
-      });
-
-    const campoBusca = document.getElementById('busca-newsletter');
-    if (campoBusca) campoBusca.value = '';
-    filtrarNewsletters('');
-
-  } catch (err) {
-    console.error('[biblioteca]', err);
-    container.innerHTML = '<p class="erro">Erro ao carregar newsletters.</p>';
   }
 }
 
