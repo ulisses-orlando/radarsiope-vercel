@@ -3237,7 +3237,7 @@ let ultimaQueryKey = null;
 let _leadsOffset = 0;
 const _LEADS_LIMIT = 20;
 
-async function carregarLeads(resetar = false) {
+async function __carregarLeads(resetar = false) {
   const tabela = document.getElementById("tabela-leads");
   const resumo = document.getElementById("resumo-leads");
   if (!tabela) return;
@@ -5207,7 +5207,7 @@ async function editarItem(id, tituloAtual, descricaoAtual) {
 }
 
 // 🔑 Inicializa ao abrir a aba Kanban
-function abrirAbaBacklog() {
+function __abrirAbaBacklog() {
   mostrarSecaoPrincipal("secao-backlog");
   carregarBacklog();
 }
@@ -5245,7 +5245,7 @@ function renderizarKanban() {
   });
 }
 
-async function carregarTemplatesNewsletter() {
+async function __carregarTemplatesNewsletter() {
   const tbody = document.getElementById('lista-templates-newsletter');
   if (!tbody) return;
   tbody.innerHTML = '';
