@@ -1678,6 +1678,26 @@ export default async function handler(req, res) {
         console.warn('[criar-pedido] Verificação de assinatura ativa falhou (não bloqueante):', err.message);
       }
 
+      // 🔒 Gratuidade (valor 0) só com cupom válido de 100% e assinatura pendente do próprio usuário.
+      // O valor vem do navegador: sem esta trava, qualquer requisição com 0 ativaria o plano.
+      if (amountCentavos === 0) {
+        let cupomIntegral = false;
+        if (body.cupomCodigo) {
+          const cupSnap = await db.collection('cupons').where('codigo', '==', body.cupomCodigo).limit(1).get();
+          if (!cupSnap.empty) {
+            const cup = cupSnap.docs[0].data();
+            cupomIntegral = cup.tipo === 'percentual' && Number(cup.valor) === 100;
+          }
+        }
+        if (!cupomIntegral) {
+          return json(res, 400, { ok: false, message: 'Assinatura gratuita exige um cupom válido de 100%.' });
+        }
+        const assinGrat = await db.collection('usuarios').doc(userId).collection('assinaturas').doc(assinaturaId).get();
+        if (!assinGrat.exists || assinGrat.data().status !== 'pendente_pagamento') {
+          return json(res, 409, { ok: false, message: 'Assinatura não está pendente de pagamento.' });
+        }
+      }
+
       const pedidosRef = db.collection('usuarios').doc(userId)
         .collection('assinaturas').doc(assinaturaId)
         .collection('pedidos_mp');
