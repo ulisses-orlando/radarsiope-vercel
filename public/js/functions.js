@@ -453,22 +453,6 @@ function clearFieldErrors(fieldNames = []) {
   });
 }
 
-async function enviarMensagem(usuario, canal, assunto, mensagemHtml) {
-  if (canal === "email") {
-    await fetch("/api/enviarEmail", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        nome: usuario.nome,
-        email: usuario.email,
-        assunto,
-        mensagemHtml
-      })
-    });
-  }
-  // Futuro: outros canais (push, WhatsApp, SMS)
-}
-
 async function dispararMensagemAutomatica(momento, dados, tipo) {
   try {
     // 1. Buscar template ativo e automático

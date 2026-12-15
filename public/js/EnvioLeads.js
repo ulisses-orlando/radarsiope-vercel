@@ -1318,7 +1318,9 @@ window.abrirLotesGerados = abrirLotesGerados;
 const CHUNK_SIZE = 10;
 
 async function enviarLoteEmMassa(newsletterId, envioId, loteId) {
-    // Guard anti-duplo-clique
+  alert('O envio em massa por e-mail foi desativado.');
+  return;
+      // Guard anti-duplo-clique
     if (_envioEmAndamento) {
         mostrarMensagem('⏳ Envio já em andamento. Aguarde a conclusão.');
         return;

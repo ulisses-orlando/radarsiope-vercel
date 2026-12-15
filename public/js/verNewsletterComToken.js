@@ -1757,7 +1757,7 @@ function _mostrarSheetSessaoBloqueada(motivo) {
          style="display:none;margin:0 0 12px;font-size:12px;line-height:1.6;
                 color:var(--rs-muted,#64748b)"></p>` : ''}
       ${t.suporte ? `
-      <a href="/contato.html" target="_blank" rel="noopener" style="${btnPrimario}">
+      <a href="/capturaLead.html" target="_blank" rel="noopener" style="${btnPrimario}">
         Falar com o suporte →
       </a>` : ''}
       <button onclick="_fecharSheetSessao()"
@@ -2228,7 +2228,7 @@ async function _executarAtivacaoSessao(token, uid) {
         mostrarErro(
           '<strong>Assinatura indisponível.</strong>',
           (data.message || 'Entre em contato com o suporte.')
-          + ' <a href="/contato.html" style="color:var(--rs-gold,#c9a84c);font-weight:600">'
+          + ' <a href="/capturaLead.html" style="color:var(--rs-gold,#c9a84c);font-weight:600">'
           + 'Falar com o suporte</a>.'
         );
       } else if (resp.status >= 500 || !_codigoErro) {
