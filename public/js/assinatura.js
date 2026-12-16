@@ -924,90 +924,26 @@ async function atualizarPreview() {
   return pv;
 }
 
-// ─── Upsert usuário no Firestore ──────────────────────────────────────────────
-async function upsertUsuario(dados) {
-  const { nome, cpf, email, telefone, whatsapp, whatsappOptin, perfil, preferencia,
-    cod_uf, cod_municipio, nome_municipio, plano_slug, ciclo, features } = dados;
-  const cpfNorm = (cpf || '').replace(/\D/g, '');
-  const waNumber = whatsapp ? String(whatsapp).replace(/\D/g, '') : '';
-
-  const base = {
-    nome, nome_busca: (nome || '').toLowerCase().trim(),
-    cpfNormalizado: cpfNorm, telefone: telefone || null,
-    whatsapp: whatsapp || null, whatsapp_number: waNumber,
-    whatsapp_optin: whatsapp ? (whatsappOptin ?? true) : false,
-    whatsapp_optin_em: whatsapp ? firebase.firestore.FieldValue.serverTimestamp() : null,
-    tipo_perfil: perfil || null, ativo: false,
-    preferencia_contato: preferencia || null,
-    cod_uf: cod_uf || null, cod_municipio: cod6(cod_municipio) || null,
-    nome_municipio: nome_municipio || null,
-    origem: _origem, updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
-  };
-
+// ─── Cadastro no backend: o SERVIDOR valida, calcula o preço e grava usuário e assinatura ───
+async function criarAssinaturaBackend(payload) {
+  const ctrl = new AbortController();
+  const timeout = setTimeout(() => ctrl.abort(), 30000);
   try {
-    const q = await db.collection('usuarios').where('email', '==', email.toLowerCase()).limit(1).get();
-    if (!q.empty) {
-      await db.collection('usuarios').doc(q.docs[0].id).update(base);
-      return q.docs[0].id;
-    } else {
-      const ref = await db.collection('usuarios').add({
-        ...base, email: email.toLowerCase(), plano_status: 'pendente_pagamento',
-        plano_slug: plano_slug || null, plano_ciclo: ciclo || '3', features: features || null,
-        data_cadastro: firebase.firestore.FieldValue.serverTimestamp(),
-      });
-      return ref.id;
+    const resp = await fetch('/api/pagamentoMP?acao=criar-assinatura', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload), signal: ctrl.signal,
+    });
+    clearTimeout(timeout);
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || !data.ok) {
+      const e = new Error(data.message || `Erro ${resp.status} ao registrar a assinatura.`);
+      e.code = data.code || null;
+      throw e;
     }
-  } catch (err) { console.error('[assinatura] Erro em upsertUsuario:', err); throw err; }
+    return data;
+  } catch (err) { clearTimeout(timeout); throw err; }
 }
 
-// ─── Registrar assinatura (subcoleção) ───────────────────────────────────────
-async function registrarAssinatura(userId, payload, preview) {
-  if (!userId || !payload || !preview) throw new Error('Parâmetros obrigatórios ausentes.');
-  const agora = new Date();
-  const cicloMeses = preview.ciclo_meses || 3;
-  const renovacao = new Date(agora);
-  renovacao.setMonth(renovacao.getMonth() + cicloMeses);
-
-  const principalCod = payload.cod_municipio || null;
-  const extrasObjs = Array.isArray(payload.municipiosExtras) ? payload.municipiosExtras : [];
-  const principalCod6 = cod6(payload.cod_municipio);
-  const municipiosPlano = principalCod6
-    ? [
-      { cod_municipio: principalCod6, nome: payload.nome_municipio || principalCod6, uf: payload.cod_uf || '' },
-      ...extrasObjs
-        .map(e => ({ ...e, cod_municipio: cod6(e.cod_municipio) }))
-        .filter(e => e.cod_municipio !== principalCod6),
-    ]
-    : [];
-
-  const data = {
-    planId: payload.planId || null, plano_slug: payload.plano_slug || null, plano_nome: payload.plano_nome || null,
-    ciclo: String(cicloMeses), ciclo_meses: cicloMeses,
-    tipos_selecionados: Array.isArray(payload.tipos_selecionados) ? payload.tipos_selecionados : [],
-    valor_original: preview.totalBruto ?? 0, valor_desconto: preview.desconto ?? 0, valor_final: preview.total ?? 0,
-    amountCentavos: preview.amountCentavos ?? 0, valor_base_mensal: preview.baseMensal ?? 0,
-    valor_mensal_contratado: preview.valor_mensal_contratado ?? 0, desconto_mensal: preview.desconto_mensal ?? 0,
-    desconto_pct: preview.desconto_pct ?? 0, tem_fidelizacao: preview.tem_fidelizacao ?? false,
-    data_fim_fidelizacao: preview.tem_fidelizacao
-      ? firebase.firestore.Timestamp.fromDate(preview.data_fim_fidelizacao) : null,
-    cupom: payload.cupom || null,
-    cupom_utilizado: payload.cupom_utilizado || null,  // código do cupom para collectionGroup query no admin
-    features_snapshot: payload.features || null,
-    municipios_plano: municipiosPlano,
-    data_inicio: firebase.firestore.Timestamp.fromDate(agora),
-    data_proxima_renovacao: firebase.firestore.Timestamp.fromDate(renovacao),
-    status: 'pendente_pagamento', paymentProvider: 'mercadopago', orderId: payload.orderId || null,
-    pedidoId: null, origem: _origem,
-    data_cadastro: firebase.firestore.FieldValue.serverTimestamp(),
-    updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
-  };
-
-  try {
-    return (await db.collection('usuarios').doc(userId).collection('assinaturas').add(data)).id;
-  } catch (err) { console.error('[assinatura] Erro em registrarAssinatura:', err); throw err; }
-}
-
-// ─── Criar pedido no backend (Mercado Pago) ───────────────────────────────────
 async function criarPedidoBackend(payload) {
   const ctrl = new AbortController();
   const timeout = setTimeout(() => ctrl.abort(), 30000);
@@ -1149,55 +1085,24 @@ async function processarEnvioAssinatura(e) {
 
   setStatus('Registrando dados...', '#555');
   try {
-    const userId = await upsertUsuario({
+    // O servidor valida tudo, calcula o preço e grava usuário e assinatura (nada de valor vem do navegador)
+    const cadastro = await criarAssinaturaBackend({
       nome, cpf, email, telefone, whatsapp, whatsappOptin: wpOptin, perfil, preferencia,
-      cod_uf: dadosUf?.cod_uf, cod_municipio: dadosUf?.cod_municipio, nome_municipio: dadosUf?.nome_municipio,
-      plano_slug: _planoAtual.plano_slug, ciclo, features: _planoAtual.features || null,
-    });
-
-    const assinaturaId = await registrarAssinatura(userId, {
-      planId: _planoAtual.id,
-      plano_slug: _planoAtual.plano_slug || null,
-      plano_nome: _planoAtual.nome || null,
-      tipos_selecionados: tiposSelecionados,
-      cupom: cupomCod || null,
-      cupom_utilizado: _cupomAplicado?.codigo || null,  // gravado na assinatura para query admin
-      features: _planoAtual.features || null,
-      cod_uf: dadosUf?.cod_uf || '',
-      cod_municipio: dadosUf?.cod_municipio || null,
-      nome_municipio: dadosUf?.nome_municipio || '',
+      codUf: dadosUf?.cod_uf, codMunicipio: dadosUf?.cod_municipio, nomeMunicipio: dadosUf?.nome_municipio,
+      planId: _planoAtual.id, cicloMeses: ciclo, tiposSelecionados,
+      cupomCodigo: _cupomAplicado?.codigo || null, origem: _origem,
       // [0] = município do formulário; extras = seleção do próprio usuário conforme o plano
       municipiosExtras: _municipiosExtrasSelecionados.map(cod => {
         const det = _municipiosDisponiveis.find(m => m.cod_municipio === cod);
         return { cod_municipio: cod, nome: det?.nome || cod, uf: det?.uf || dadosUf?.cod_uf || '' };
       }),
-    }, preview);
+    });
+    const { userId, assinaturaId } = cadastro;
 
-    setStatus(isGratuidade ? 'Ativando gratuidade...' : 'Iniciando pagamento...', '#555');
+    setStatus(cadastro.gratuito ? 'Ativando gratuidade...' : 'Iniciando pagamento...', '#555');
 
-    const backendPayload = {
-      userId, assinaturaId,
-      amountCentavos: isGratuidade ? 0 : preview.amountCentavos,
-      cpf, nome, email,
-      planId: _planoAtual.id || null,  // usado pelo backend para validar plano_id do cupom
-      descricao: `${_planoAtual.nome || 'Assinatura Radar SIOPE'} — ${preview.ciclo_meses} meses`,
-      installmentsMax: _planoAtual.parcelas_sem_juros || preview.ciclo_meses,
-      dataPrimeiroVencimento: new Date().toISOString().split('T')[0],
-      ciclo_meses: preview.ciclo_meses,
-      plano_slug: _planoAtual.plano_slug || null,
-      metodosPagamento: Array.isArray(_planoAtual.metodos_pagamento) && _planoAtual.metodos_pagamento.length
-        ? _planoAtual.metodos_pagamento : ['credit_card'],
-      tipoAssinatura: isGratuidade ? 'gratuidade' : 'padrao',
-      cupomCodigo: _cupomAplicado?.codigo || null,
-    };
-
-    const backendResp = await criarPedidoBackend(backendPayload);
-
-    if (backendResp?.pedidoId) {
-      db.collection('usuarios').doc(userId).collection('assinaturas').doc(assinaturaId)
-        .update({ pedidoId: backendResp.pedidoId, updatedAt: firebase.firestore.FieldValue.serverTimestamp() })
-        .catch(() => { });
-    }
+    // O pedido usa só os ids: valor, cupom e parcelas são recalculados no servidor
+    const backendResp = await criarPedidoBackend({ userId, assinaturaId });
 
     if (backendResp?.ativadoDireto) {
       setStatus('✅ Assinatura ativada com sucesso! Verifique seu e-mail.', '#16a34a');
@@ -1209,7 +1114,7 @@ async function processarEnvioAssinatura(e) {
     }
   } catch (err) {
     console.error('[assinatura] Erro no processamento:', err);
-    if (err.message && err.message.includes('Cupom inválido:')) {
+    if (err.message && /cupom/i.test(err.message)) {
       mostrarMensagem(err.message.replace('Cupom inválido: ', ''));
       _cupomAplicado = null;
       document.getElementById('cupom').value = '';
