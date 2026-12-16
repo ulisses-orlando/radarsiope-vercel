@@ -90,7 +90,11 @@ function _rsGerarIndiceBusca(payload) {
   };
 }
 
-const backlogRef = db.collection("backlog");
+try {
+  const backlogRef = db.collection("backlog");
+} catch (error) {
+  console.error("Erro ao acessar a coleção 'backlog':", error);
+}
 
 const momentosEnvio = [
   // ——— Entrada e fluxo inicial ———
