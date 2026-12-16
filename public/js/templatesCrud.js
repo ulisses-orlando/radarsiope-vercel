@@ -1,24 +1,10 @@
 /* ============================================================================
    TEMPLATESCRUD.JS — CRUD de Templates de Newsletter (extraído de main.js)
-   ----------------------------------------------------------------------------
-   Responsável por:
-     • carregarTemplatesNewsletter() ......... lista da aba "Templates de Newsletters"
-     • abrirModalTemplateNewsletter() ........ criar/editar/duplicar template
-     • Blocos do template (coletarBlocosNewsletter + função legada comentada)
-     • previewSegmentado() ................... preview como Lead / Assinante / puro
-     • validarTemplate() ..................... validação específica de template
-     • duplicar / excluir / filtrar templates
-
-   DEPENDÊNCIAS (carregadas antes no admin.html):
-     • firebase-init.js ...................... window.db
-     • admin.html (inline) ................... openModal(), closeModal()
-     • js/functions.js ......................... mostrarMensagem(), validarPlaceholders(),
-                                               sanitizeHtml(), validarPlaceholdersNoTemplate(),
-                                               converterTextoParaHtml(), generateUUID()
-     • js/newsletterCrud.js .................. validarHtmlEmail() (usada em validarTemplate)
-     • js/TemplatesNewsletter.js ............. initBlocosDragAndDrop()
-     • main.js ............................... generateTextField(), generateTextAreaField(),
-                                               generateSelectField(), generateCheckboxField()
+   DEPENDÊNCIAS: firebase-init.js, admin.html (openModal/closeModal),
+   js/functions.js (mostrarMensagem, validarPlaceholders, sanitizeHtml,
+   validarPlaceholdersNoTemplate, converterTextoParaHtml, generateUUID),
+   js/newsletter-crud.js (validarHtmlEmail), js/TemplatesNewsletter.js
+   (initBlocosDragAndDrop), js/main.js (generate*Field — runtime)
    ============================================================================ */
 
 async function carregarTemplatesNewsletter() {
@@ -161,6 +147,7 @@ async function abrirModalTemplateNewsletter(docId = null, isEdit = false, dadosP
   };
   body.appendChild(btnGerarHtml);
 
+
   // 🔹 Seção NOVA: blocos de conteúdo
   const tituloBlocos = document.createElement('h4');
   tituloBlocos.innerText = "Blocos de conteúdo (opcional)";
@@ -197,6 +184,7 @@ async function abrirModalTemplateNewsletter(docId = null, isEdit = false, dadosP
   if (typeof initBlocosDragAndDrop === 'function') {
     initBlocosDragAndDrop();
   }
+
 
   // Se já existirem blocos no template, renderiza
   if (Array.isArray(data.blocos) && data.blocos.length > 0) {

@@ -1,32 +1,14 @@
 /* ============================================================================
    LEADSADMIN.JS — Módulo de Leads (extraído de main.js)
    ----------------------------------------------------------------------------
-   Responsável por:
-     • carregarLeads() ......................... tabela da aba "Leads Capturados"
-     • verificarPendenciasLeads() ............ badge de pendências (leads novos,
-                                               mensagens, feedbacks)
-     • Mensagens/respostas do lead:
-         - abrirModalMensagensLead() (modal unificado Fale Conosco + legado)
-         - enviarRespostaLeadMensagem() / enviarRespostaMensagemLead()
-         - abrirModalResponderMensagem() / _carregarMensagensLead() / _renderMsgCard()
-     • Feedbacks das newsletters:
-         - carregarFeedbacksNewsletters() / abrirModalResponderFeedback() /
-           salvarRespostaFeedback()
-     • Contato/histórico (legado):
-         - abrirModalContatoLead() / salvarInteracaoLead() / abrirModalHistorico()
-     • Importação/exportação:
-         - processarImportacaoLeads() (PapaParse) / exportarLeadsCSV()
-     • Vinculação lead ↔ usuário:
-         - abrirModalVincularLead() / vincularLeadUsuario() / reativarEVincularUsuario()
-     • Prorrogação de acesso:
-         - abrirModalProrrogarAcesso() / confirmarProrrogacao()
-
-   DEPENDÊNCIAS (carregadas antes no admin.html):
-     • firebase-init.js ...................... window.db (Firestore)
-     • exposeSupabaseAdmin.js ............... window.supabase
-     • admin.html (inline) .................. openModal(), closeModal()
-     • js/functions.js ....................... mostrarMensagem(), abrirModalEnvioManual()
-     • PapaParse (CDN) ....................... processarImportacaoLeads()
+   • carregarLeads() • verificarPendenciasLeads() (badges)
+   • Mensagens: abrirModalMensagensLead() / _carregarMensagensLead() /
+     _prepararCompositorLead() / enviarRespostaLeadMensagem() (+ e-mail opcional
+     via _enviarEmailRespostaLead) • Feedbacks das newsletters
+   • Contato/histórico legado • Importação (PapaParse) / exportarLeadsCSV()
+   • Vinculação lead↔usuário • Prorrogação de acesso
+   DEPENDÊNCIAS: firebase-init.js, exposeSupabaseAdmin.js, js/functions.js
+   (mostrarMensagem), js/subcollections.js (abrirModalEnvioManual — runtime)
    ============================================================================ */
 
 function formatarPreferencia(valor) {
@@ -101,10 +83,11 @@ async function carregarLeads(resetar = false) {
       const respondida = !!d.mensagem_respondida;
       const celMensagem = temMensagem
         ? respondida
-          ? `<span style="color:#22c55e;font-size:12px" title="${d.mensagem}">✅ ${d.mensagem.slice(0, 25)}…</span>`
+          ? `<span style="color:#22c55e;font-size:12px" title="${_escAdmin(d.mensagem)}">✅ ${_escAdmin(d.mensagem.slice(0, 25))}…</span>`
           : `<span style="color:#e53e3e;font-weight:700;cursor:pointer;font-size:12px"
-               title="${d.mensagem}" onclick="abrirModalResponderMensagem('${d.id}','${(d.mensagem || '').replace(/'/g, "\\'")}')">
-               🔴 ${d.mensagem.slice(0, 25)}${d.mensagem.length > 25 ? '…' : ''}
+               title="${_escAdmin(d.mensagem)}" onclick="abrirModalMensagensLead(this)"
+               data-lead-id="${d.id}" data-lead-nome="${_escAdmin(d.nome || '')}">
+               🔴 ${_escAdmin(d.mensagem.slice(0, 25))}${d.mensagem.length > 25 ? '…' : ''}
              </span>`
         : "—";
 
@@ -127,10 +110,6 @@ async function carregarLeads(resetar = false) {
             </select>
           </td>
           <td style="white-space:nowrap">
-            ${temMensagem && !respondida
-          ? `<span class="icon-btn" title="Responder mensagem por e-mail"
-                  onclick="abrirModalResponderMensagem('${d.id}','${(d.mensagem || '').replace(/'/g, "\\'")}')">📧</span>`
-          : ""}
             <span class="icon-btn" title="Mensagens"
               onclick="abrirModalMensagensLead(this)" data-lead-id="${d.id}" data-lead-nome="${(d.nome || '').replace(/"/g, '&quot;')}">💬</span>
             <span class="icon-btn" title="Prorrogar acesso"
@@ -216,80 +195,67 @@ async function verificarPendenciasLeads() {
   } catch (e) { console.warn("[pendências]", e); }
 }
 
-// ─── Responder mensagem do lead ───────────────────────────────────────────────
-function abrirModalResponderMensagem(leadId, mensagem) {
-  document.getElementById("modal-responder-lead-id").value = leadId;
-  document.getElementById("modal-mensagem-original").textContent = mensagem;
-  document.getElementById("modal-resposta-texto").value = "";
-  document.getElementById("modal-responder-mensagem").style.display = "flex";
+// Envia por e-mail a resposta da equipe ao lead. Retorna { ok, erro }.
+// Escapa texto de origem externa antes de inserir em innerHTML
+function _escAdmin(s) {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
-async function enviarRespostaMensagemLead() {
-  const leadId = document.getElementById("modal-responder-lead-id").value;
-  const resposta = document.getElementById("modal-resposta-texto").value.trim();
-  if (!resposta) return mostrarMensagem("Digite uma resposta.");
-
-  // Buscar dados do lead para enviar e-mail
-  const { data: lead, error } = await window.supabase
-    .from("leads").select("nome,email").eq("id", leadId).single();
-  if (error || !lead) return mostrarMensagem("Lead não encontrado.");
-
+// Envia por e-mail a mensagem da equipe ao lead. Retorna { ok, erro }.
+async function _enviarEmailRespostaLead(leadId, texto) {
   try {
-    // Enviar e-mail via API SES
-    await fetch("https://api.radarsiope.com.br/api/sendViaSES", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
+    const { data: lead, error } = await window.supabase
+      .from('leads').select('nome,email').eq('id', leadId).single();
+    if (error || !lead?.email) return { ok: false, erro: 'e-mail do lead não encontrado' };
+
+    const res = await fetch('/api/enviarEmail', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         nome: lead.nome,
         email: lead.email,
-        assunto: "Resposta à sua mensagem — Radar SIOPE",
-        mensagemHtml: `<p>Olá ${lead.nome},</p><p>${resposta}</p>
+        assunto: 'Mensagem da equipe Radar SIOPE',
+        mensagemHtml: `<p>Olá ${_escAdmin(lead.nome || '')},</p>
+          <p>${_escAdmin(texto).replace(/\n/g, '<br>')}</p>
+          <p>Você também pode ver esta mensagem no app, na opção "Ações" do menu.</p>
           <p>Atenciosamente,<br><strong>Equipe Radar SIOPE</strong></p>`
       })
     });
-
-    // Marcar como respondida no Supabase
-    await window.supabase.from("leads").update({
-      mensagem_respondida: true,
-      mensagem_resposta: resposta,
-      mensagem_respondida_em: new Date().toISOString()
-    }).eq("id", leadId);
-
-    document.getElementById("modal-responder-mensagem").style.display = "none";
-    mostrarMensagem("✅ Resposta enviada com sucesso!");
-
-    // Decrementa contador de mensagens pendentes
-    try {
-      if (window.db) {
-        await window.db.collection('admin_contadores').doc('pendencias')
-          .set({ leads_mensagens: firebase.firestore.FieldValue.increment(-1) }, { merge: true });
-      }
-    } catch (e) { console.warn('[leads] contador leads_mensagens:', e.message); }
-
-    // Dispara push ao lead (se tiver player_id)
-    try {
-      const { data: leadPush } = await window.supabase
-        .from('leads').select('onesignal_player_id').eq('id', leadId).single();
-      if (leadPush?.onesignal_player_id) {
-        await fetch('/api/push', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-admin-token': window._adminToken || '' },
-          body: JSON.stringify({
-            acao: 'resposta-mensagem',
-            playerId: leadPush.onesignal_player_id,
-            titulo: '💬 Você tem uma resposta!',
-            corpo: 'A equipe Radar SIOPE respondeu sua mensagem. Acesse o Fale Conosco.',
-          }),
-        });
-      }
-    } catch (e) { console.warn('[leads] push resposta:', e.message); }
-
-    carregarLeads(true);
-    verificarPendenciasLeads();
-
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || json.ok === false) return { ok: false, erro: json.error || ('HTTP ' + res.status) };
+    return { ok: true };
   } catch (e) {
-    mostrarMensagem("Erro ao enviar resposta: " + e.message);
+    return { ok: false, erro: e.message };
   }
+}
+
+// Decrementa o contador de mensagens de leads pendentes
+async function _decrementarPendenciaLeadMensagem() {
+  try {
+    if (window.db) {
+      await window.db.collection('admin_contadores').doc('pendencias')
+        .set({ leads_mensagens: firebase.firestore.FieldValue.increment(-1) }, { merge: true });
+    }
+  } catch (e) { console.warn('[leads] contador leads_mensagens:', e.message); }
+}
+
+// Compositor sempre visível no modal: o admin envia mensagens ao app do lead
+function _prepararCompositorLead() {
+  const txt = document.getElementById('resposta-lead-txt');
+  const form = document.getElementById('form-resposta-lead');
+  if (!txt || !form) return;
+  txt.value = '';
+  txt.placeholder = 'Escreva a mensagem para o lead (ele verá no Fale Conosco do app)…';
+  if (!document.getElementById('resposta-lead-email')) {
+    const label = document.createElement('label');
+    label.style.cssText = 'display:flex;align-items:center;gap:6px;font-size:12px;color:#475569;margin:6px 0';
+    label.innerHTML = '<input type="checkbox" id="resposta-lead-email" checked> Enviar também por e-mail';
+    txt.insertAdjacentElement('afterend', label);
+  }
+  document.getElementById('resposta-lead-email').checked = true;
+  form.style.display = 'block';
 }
 
 // ─── Feedbacks das newsletters ────────────────────────────────────────────────
@@ -423,7 +389,7 @@ async function abrirModalMensagensLead(elOuId, nome) {
   if (!modal) return;
   titulo.textContent = `💬 Mensagens — ${nome || leadId}`;
   conteudo.innerHTML = '<p style="color:#94a3b8;font-size:13px">🔄 Carregando…</p>';
-  formResp.style.display = 'none';
+  _prepararCompositorLead();
   modal.style.display = 'flex';
 
   await _carregarMensagensLead(leadId);
@@ -432,165 +398,99 @@ async function abrirModalMensagensLead(elOuId, nome) {
 async function _carregarMensagensLead(leadId) {
   const conteudo = document.getElementById('conteudo-mensagens-lead');
   try {
-    // Busca dados do lead (mensagem inicial legada)
+    // Mensagem que o lead escreveu no formulário de captura (contexto + pendência)
     const { data: lead } = await window.supabase
-      .from('leads').select('mensagem,mensagem_resposta,mensagem_respondida,mensagem_respondida_em,data_criacao')
+      .from('leads').select('mensagem,mensagem_respondida,data_criacao')
       .eq('id', leadId).single();
 
-    // Busca mensagens do Fale Conosco
+    // Mensagens enviadas pelo admin ao app do lead
     const { data: msgs } = await window.supabase
       .from('leads_mensagens').select('*')
       .eq('lead_id', Number(leadId))
+      .eq('tipo', 'mensagem_admin')
       .order('criado_em', { ascending: true });
 
     let html = '';
 
-    // Mensagem inicial do formulário de captura
     if (lead?.mensagem) {
-      const dataCaptura = lead.data_criacao
-        ? new Date(lead.data_criacao).toLocaleString('pt-BR') : '—';
-      html += _renderMsgCard({
-        id: 'legado',
-        tipo: 'Mensagem inicial (formulário)',
-        texto: lead.mensagem,
-        resposta: lead.mensagem_resposta,
-        respondido: !!lead.mensagem_respondida,
-        data: dataCaptura,
-        origem: 'legado',
-      });
+      const pendente = !lead.mensagem_respondida;
+      const dataCaptura = lead.data_criacao ? new Date(lead.data_criacao).toLocaleString('pt-BR') : '—';
+      html += `
+        <div style="border-left:4px solid ${pendente ? '#f59e0b' : '#22c55e'};border-radius:8px;background:#f8fafc;padding:12px 14px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+            <span style="font-size:11px;font-weight:700;color:#475569;text-transform:uppercase;letter-spacing:.5px">Mensagem do lead (formulário)</span>
+            <span style="font-size:10px;font-weight:700;padding:2px 8px;border-radius:99px;background:${pendente ? '#fef3c7' : '#dcfce7'};color:${pendente ? '#b45309' : '#16a34a'}">${pendente ? 'Aguardando resposta' : 'Respondida'}</span>
+          </div>
+          <div style="font-size:13px;color:#334155;line-height:1.5;white-space:pre-wrap">${_escAdmin(lead.mensagem)}</div>
+          <div style="font-size:11px;color:#94a3b8;margin-top:4px">${dataCaptura}</div>
+        </div>`;
     }
 
-    // Mensagens do Fale Conosco
-    if (msgs && msgs.length > 0) {
-      msgs.forEach(m => {
-        const data = m.criado_em
-          ? new Date(m.criado_em).toLocaleString('pt-BR') : '—';
-        html += _renderMsgCard({
-          id: m.id,
-          tipo: m.tipo === 'sugestao_tema' ? '💡 Sugestão de tema' : '💬 Fale Conosco',
-          texto: m.texto,
-          resposta: m.resposta,
-          respondido: m.respondido,
-          data,
-          origem: 'leads_mensagens',
-        });
-      });
-    }
+    (msgs || []).forEach(m => {
+      const data = m.criado_em ? new Date(m.criado_em).toLocaleString('pt-BR') : '—';
+      html += `
+        <div style="border-left:4px solid #3b82f6;border-radius:8px;background:#eff6ff;padding:12px 14px">
+          <div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:6px">
+            <span style="font-size:11px;font-weight:700;color:#1d4ed8;text-transform:uppercase;letter-spacing:.5px">📣 Enviada ao app do lead</span>
+            <span style="font-size:11px;color:#94a3b8">${data}</span>
+          </div>
+          <div style="font-size:13px;color:#334155;line-height:1.5;white-space:pre-wrap">${_escAdmin(m.texto)}</div>
+        </div>`;
+    });
 
     if (!html) {
       html = '<p style="color:#94a3b8;font-size:13px;text-align:center;padding:20px">Nenhuma mensagem ainda.</p>';
     }
-
     conteudo.innerHTML = html;
   } catch (e) {
-    conteudo.innerHTML = `<p style="color:#ef4444">Erro: ${e.message}</p>`;
+    conteudo.innerHTML = `<p style="color:#ef4444">Erro: ${_escAdmin(e.message)}</p>`;
   }
 }
 
-function _renderMsgCard({ id, tipo, texto, resposta, respondido, data, origem }) {
-  const corBorda = respondido ? '#22c55e' : '#f59e0b';
-  const badgeCor = respondido ? '#dcfce7' : '#fef3c7';
-  const badgeTxt = respondido ? '#16a34a' : '#b45309';
-  const badgeLabel = respondido ? 'Respondida' : 'Aguardando resposta';
-
-  const respostaHtml = resposta ? `
-    <div style="background:#f0fdf4;border-left:3px solid #22c55e;border-radius:4px;
-      padding:8px 10px;font-size:12px;color:#15803d;margin-top:8px;line-height:1.5">
-      <div style="font-size:10px;font-weight:700;text-transform:uppercase;
-        letter-spacing:.5px;margin-bottom:4px;color:#16a34a">✅ Resposta da equipe</div>
-      ${resposta}
-    </div>` : '';
-
-  const btnResponder = !respondido ? `
-    <button onclick="_abrirFormRespostaLead('${id}','${origem}')"
-      style="margin-top:8px;padding:5px 12px;background:#0A3D62;color:#fff;
-             border:none;border-radius:5px;font-size:12px;cursor:pointer">
-      ✍️ Responder
-    </button>` : '';
-
-  return `
-    <div style="border-left:4px solid ${corBorda};border-radius:8px;
-      background:#f8fafc;padding:12px 14px">
-      <div style="display:flex;justify-content:space-between;align-items:center;
-        gap:8px;flex-wrap:wrap;margin-bottom:6px">
-        <span style="font-size:11px;font-weight:700;color:#475569;
-          text-transform:uppercase;letter-spacing:.5px">${tipo}</span>
-        <div style="display:flex;gap:6px;align-items:center">
-          <span style="font-size:10px;font-weight:700;padding:2px 8px;border-radius:99px;
-            background:${badgeCor};color:${badgeTxt}">${badgeLabel}</span>
-          <span style="font-size:11px;color:#94a3b8">${data}</span>
-        </div>
-      </div>
-      <div style="font-size:13px;color:#334155;line-height:1.5">${texto}</div>
-      ${respostaHtml}
-      ${btnResponder}
-    </div>`;
-}
-
-function _abrirFormRespostaLead(msgId, origem) {
-  document.getElementById('resposta-lead-msg-id').value = msgId;
-  document.getElementById('resposta-lead-msg-tipo').value = origem;
-  document.getElementById('resposta-lead-txt').value = '';
-  document.getElementById('form-resposta-lead').style.display = 'block';
-  document.getElementById('resposta-lead-txt').focus();
-}
-
 async function enviarRespostaLeadMensagem() {
-  const msgId = document.getElementById('resposta-lead-msg-id').value;
-  const origem = document.getElementById('resposta-lead-msg-tipo').value;
   const texto = document.getElementById('resposta-lead-txt').value.trim();
-  if (!texto) return mostrarMensagem('Digite uma resposta.');
+  if (!texto) return mostrarMensagem('Digite a mensagem.');
+  const leadId = _msgLeadAtual;
+  const enviarEmail = document.getElementById('resposta-lead-email')?.checked !== false;
 
   try {
-    if (origem === 'legado') {
-      // Responde campo legado na tabela leads
-      const { error } = await window.supabase.from('leads').update({
-        mensagem_respondida: true,
-        mensagem_resposta: texto,
-        mensagem_respondida_em: new Date().toISOString(),
-      }).eq('id', _msgLeadAtual);
-      if (error) throw error;
-    } else {
-      // Responde na tabela leads_mensagens
-      const { error } = await window.supabase.from('leads_mensagens').update({
-        respondido: true,
-        resposta: texto,
-        respondido_em: new Date().toISOString(),
-      }).eq('id', Number(msgId));
-      if (error) throw error;
+    // 1. Grava a mensagem: o lead a vê no Fale Conosco do app (somente leitura)
+    const { error } = await window.supabase.from('leads_mensagens').insert({
+      lead_id: Number(leadId),
+      tipo: 'mensagem_admin',
+      texto,
+      respondido: true,                        // não espera resposta do lead
+      respondido_em: new Date().toISOString()
+    });
+    if (error) throw error;
 
-      // Decrementa contador
-      try {
-        await window.db.collection('admin_contadores').doc('pendencias')
-          .set({ leads_mensagens: firebase.firestore.FieldValue.increment(-1) }, { merge: true });
-      } catch (e) { console.warn('[leads] contador:', e.message); }
-
-      // Dispara push ao lead
-      try {
-        const { data: leadPush } = await window.supabase
-          .from('leads').select('onesignal_player_id').eq('id', _msgLeadAtual).single();
-        if (leadPush?.onesignal_player_id) {
-          await fetch('/api/push', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'x-admin-token': window._adminToken || '' },
-            body: JSON.stringify({
-              acao: 'resposta-mensagem',
-              playerId: leadPush.onesignal_player_id,
-              titulo: '💬 Você tem uma resposta!',
-              corpo: 'A equipe Radar SIOPE respondeu sua mensagem. Acesse o Fale Conosco.',
-            }),
-          });
-        }
-      } catch (e) { console.warn('[leads] push:', e.message); }
+    // 2. Se havia mensagem do formulário pendente, marca como respondida e baixa o contador
+    const { data: lead } = await window.supabase
+      .from('leads').select('mensagem,mensagem_respondida').eq('id', leadId).single();
+    if (lead?.mensagem && !lead.mensagem_respondida) {
+      const { data: atualizado, error: errLead } = await window.supabase
+        .from('leads')
+        .update({ mensagem_respondida: true, mensagem_respondida_em: new Date().toISOString() })
+        .eq('id', leadId).select('id');
+      if (errLead) throw errLead;
+      if (!atualizado?.length) throw new Error('mensagem enviada, mas não foi possível atualizar o lead (permissão)');
+      await _decrementarPendenciaLeadMensagem();
     }
 
-    document.getElementById('form-resposta-lead').style.display = 'none';
-    mostrarMensagem('✅ Resposta enviada!');
-    await _carregarMensagensLead(_msgLeadAtual);
-    verificarPendenciasLeads();
+    // 3. E-mail opcional (confere o retorno da API)
+    const envio = enviarEmail ? await _enviarEmailRespostaLead(leadId, texto) : null;
 
+    document.getElementById('resposta-lead-txt').value = '';
+    mostrarMensagem(
+      !envio ? '✅ Mensagem enviada ao app do lead!'
+        : envio.ok ? '✅ Mensagem enviada ao app e por e-mail!'
+          : '⚠️ Mensagem enviada ao app, mas o e-mail falhou: ' + envio.erro);
+
+    await _carregarMensagensLead(leadId);
+    carregarLeads(true);
+    verificarPendenciasLeads();
   } catch (e) {
-    mostrarMensagem('Erro ao responder: ' + e.message);
+    mostrarMensagem('Erro ao enviar mensagem: ' + e.message);
   }
 }
 
@@ -716,9 +616,12 @@ async function salvarInteracaoLead() {
   }
 }
 
-document.getElementById("btn-enviar-email-lead").onclick = () => {
-  abrirModalEnvioManualLead(leadAtual, dadosLeadAtual); // abre o modal de envio
-};
+// Guarda: o elemento só existe se o modal legado for renderizado; sem isso, null.onclick quebraria o load
+const _btnEnviarEmailLead = document.getElementById("btn-enviar-email-lead");
+if (_btnEnviarEmailLead) {
+  _btnEnviarEmailLead.onclick = () => abrirModalEnvioManualLead(leadAtual, dadosLeadAtual);
+}
+
 
 function abrirModalEnvioManualLead(leadId, dadosLead) {
   abrirModalEnvioManual(leadId, null, dadosLead); // reaproveita função existente
@@ -833,6 +736,7 @@ async function processarImportacaoLeads() {
   });
 }
 
+
 function abrirModalImportacaoLeads() {
   document.getElementById("modal-importacao-leads").style.display = "block";
 }
@@ -894,6 +798,8 @@ function exportarLeadsCSV() {
   }
 }
 
+
+
 async function atualizarStatusLead(leadId, novoStatus) {
   if (!leadId || !novoStatus) return;
 
@@ -924,6 +830,7 @@ async function atualizarStatusLead(leadId, novoStatus) {
 
   carregarLeads();
 }
+
 
 async function abrirModalVincularLead(leadId) {
   const modal = document.getElementById("modal-vincular-lead");
@@ -975,6 +882,7 @@ async function abrirModalVincularLead(leadId) {
         cod_municipio: lead.cod_municipio || ""
       });
 
+
       conteudo.innerHTML = `
         <p>🔗 Lead: <strong>${lead.nome}</strong> — ${email}</p>
         <hr>
@@ -987,9 +895,6 @@ async function abrirModalVincularLead(leadId) {
     conteudo.innerHTML = "<p>❌ Erro ao carregar dados do lead.</p>";
   }
 }
-
-
-
 async function vincularLeadUsuario(leadId, usuarioId) {
   try {
     const usuarioDoc = await db.collection("usuarios").doc(usuarioId).get();
@@ -1031,6 +936,7 @@ async function vincularLeadUsuario(leadId, usuarioId) {
     mostrarMensagem("❌ Erro ao vincular lead.");
   }
 }
+
 
 async function reativarEVincularUsuario(leadId, usuarioId) {
   try {
@@ -1082,7 +988,6 @@ async function reativarEVincularUsuario(leadId, usuarioId) {
     mostrarMensagem("❌ Erro ao reativar e vincular usuário.");
   }
 }
-
 // ─── Prorrogar acesso lead ────────────────────────────────────────────────────
 async function abrirModalProrrogarAcesso(leadId, nomeLead) {
   let modal = document.getElementById("modal-prorrogar-acesso");
