@@ -8,6 +8,7 @@ import admin from 'firebase-admin';
 import { processarResultadoQuiz } from '../lib/academiaCore.js';
 import { exigirAdmin } from '../lib/authAdmin.js';
 import { enviarEmail } from '../lib/email.js';
+import { calcularPrecoAssinatura } from '../lib/precoAssinatura.js';
 
 // Inicializa Firebase (atenção ao formato da PRIVATE_KEY no Vercel: use \\n)
 if (!admin.apps.length) {
@@ -975,6 +976,211 @@ async function _handleEncerrarSessao(req, res) {
   }
 }
 
+// ─── Cadastro de assinatura: o SERVIDOR decide preço e campos ─────────────────
+// Substitui as gravações feitas pelo navegador (upsertUsuario/registrarAssinatura) e
+// o cálculo de preço do assinatura.js. O navegador envia só o formulário.
+const _CICLOS_VALIDOS = [1, 3, 6, 12];
+const _cod6 = (c) => String(c || '').replace(/\D/g, '').slice(0, 6);
+const _txt = (v, max) => String(v ?? '').trim().slice(0, max);
+
+function _cpfValido(cpf) {
+  const d = String(cpf || '').replace(/\D/g, '');
+  if (d.length !== 11 || /^(\d)\1{10}$/.test(d)) return false;
+  for (const t of [9, 10]) {
+    let soma = 0;
+    for (let i = 0; i < t; i++) soma += Number(d[i]) * (t + 1 - i);
+    const dv = ((soma * 10) % 11) % 10;
+    if (dv !== Number(d[t])) return false;
+  }
+  return true;
+}
+
+// Limite simples de tentativas por chave (IP / e-mail), guardado no Firestore
+async function _limiteTaxa(chave, max, janelaMs) {
+  const ref = db.collection('rate_limits').doc(chave);
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const agora = Date.now();
+    const d = snap.exists ? snap.data() : null;
+    if (!d || d.ate <= agora) { tx.set(ref, { count: 1, ate: agora + janelaMs }); return true; }
+    if (d.count >= max) return false;
+    tx.update(ref, { count: d.count + 1 });
+    return true;
+  });
+}
+
+// Mesmas regras do validarECustomizarCupomAtomico, mas SÓ LEITURA (o uso é consumido no criar-pedido)
+async function _lerCupomValido(codigo, planId, cicloMeses) {
+  const cs = await db.collection('cupons').where('codigo', '==', codigo).limit(1).get();
+  if (cs.empty) throw new Error('Cupom não encontrado.');
+  const c = cs.docs[0].data();
+  if (c.status !== 'ativo') throw new Error('Cupom inativo.');
+  if (c.expira_em) {
+    const now = new Date();
+    const nowSP = new Date(now.getTime() + now.getTimezoneOffset() * 60000 - 3 * 3600000);
+    if (nowSP > c.expira_em.toDate()) throw new Error('Cupom expirado.');
+  }
+  const maxUsos = c.max_usos || 0;
+  if (maxUsos > 0 && (c.usos_atuais || 0) >= maxUsos) throw new Error('Limite de usos do cupom atingido.');
+  if (c.plano_id && planId && c.plano_id !== planId) throw new Error('Este cupom não é válido para o plano escolhido.');
+  if (c.ciclo_cupom && cicloMeses && String(c.ciclo_cupom) !== String(cicloMeses)) throw new Error('Este cupom não é válido para o ciclo escolhido.');
+  return { codigo: c.codigo || codigo, tipo: c.tipo, valor: c.valor };
+}
+
+async function _handleCriarAssinatura(req, res) {
+  try {
+    const b = req.body || {};
+    const nome = _txt(b.nome, 120);
+    const email = _txt(b.email, 160).toLowerCase();
+    const cpf = String(b.cpf || '').replace(/\D/g, '');
+    const planId = _txt(b.planId, 80);
+    const ciclo = Number(b.cicloMeses);
+    const codUf = _txt(b.codUf, 2).toUpperCase();
+    const codMun = _cod6(b.codMunicipio);
+    const cupomCodigo = _txt(b.cupomCodigo, 40);
+    const origem = _txt(b.origem, 40) || 'direto';
+    const tiposIds = [...new Set((Array.isArray(b.tiposSelecionados) ? b.tiposSelecionados : []).map((x) => String(x).slice(0, 60)))].slice(0, 30);
+
+    if (nome.length < 3) return json(res, 400, { ok: false, message: 'Informe o nome completo.' });
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json(res, 400, { ok: false, message: 'E-mail inválido.' });
+    if (!_cpfValido(cpf)) return json(res, 400, { ok: false, message: 'CPF inválido.' });
+    if (!planId) return json(res, 400, { ok: false, message: 'Plano não informado.' });
+    if (!_CICLOS_VALIDOS.includes(ciclo)) return json(res, 400, { ok: false, message: 'Ciclo inválido.' });
+    if (!/^[A-Z]{2}$/.test(codUf) || codMun.length !== 6) return json(res, 400, { ok: false, message: 'Informe o estado e o município.' });
+    if (!tiposIds.length) return json(res, 400, { ok: false, message: 'Selecione ao menos uma newsletter.' });
+
+    const ip = String(req.headers?.['x-forwarded-for'] || req.socket?.remoteAddress || '').split(',')[0].trim();
+    const h = (s) => crypto.createHash('sha256').update(String(s)).digest('hex').slice(0, 24);
+    const okIp = await _limiteTaxa('ca_ip_' + h(ip), 20, 10 * 60 * 1000);
+    const okEmail = await _limiteTaxa('ca_em_' + h(email), 8, 10 * 60 * 1000);
+    if (!okIp || !okEmail) return json(res, 429, { ok: false, message: 'Muitas tentativas. Aguarde alguns minutos e tente novamente.' });
+
+    const planoSnap = await db.collection('planos').doc(planId).get();
+    if (!planoSnap.exists || planoSnap.data().ativo === false) return json(res, 404, { ok: false, message: 'Plano não encontrado.' });
+    const plano = { id: planoSnap.id, ...planoSnap.data() };
+
+    const tipoSnaps = await Promise.all(tiposIds.map((id) => db.collection('tipo_newsletters').doc(id).get()));
+    if (tipoSnaps.some((s) => !s.exists || s.data().is_newsletter !== true)) {
+      return json(res, 400, { ok: false, message: 'Newsletter selecionada inválida.' });
+    }
+
+    const maxExtras = Math.max(0, (Number(plano.features?.max_municipios) || 1) - 1);
+    const vistos = new Set([codMun]);
+    const extras = [];
+    for (const e of (Array.isArray(b.municipiosExtras) ? b.municipiosExtras : [])) {
+      const cod = _cod6(e?.cod_municipio);
+      if (cod.length !== 6 || vistos.has(cod)) continue;
+      vistos.add(cod);
+      extras.push({ cod_municipio: cod, nome: _txt(e?.nome, 120) || cod, uf: _txt(e?.uf, 2).toUpperCase() });
+    }
+    if (extras.length > maxExtras) {
+      return json(res, 400, { ok: false, message: `O plano permite ${maxExtras} município(s) adicional(is).` });
+    }
+
+    let cupom = null;
+    if (cupomCodigo) {
+      try { cupom = await _lerCupomValido(cupomCodigo, plano.id, ciclo); }
+      catch (e) { return json(res, 400, { ok: false, message: e.message }); }
+    }
+
+    const preco = calcularPrecoAssinatura(plano, tiposIds, cupom, ciclo);
+    if (preco.amountCentavos === 0 && !cupom) {
+      return json(res, 400, { ok: false, message: 'Plano sem preço configurado. Entre em contato com o suporte.' });
+    }
+    if (preco.amountCentavos > 0 && preco.amountCentavos < 50) {
+      return json(res, 400, { ok: false, message: 'Valor mínimo de cobrança não atingido.' });
+    }
+
+    const FV = admin.firestore.FieldValue;
+    const TS = admin.firestore.Timestamp;
+    const waNumber = b.whatsapp ? String(b.whatsapp).replace(/\D/g, '') : '';
+    const perfilCampos = {
+      nome, nome_busca: nome.toLowerCase(), cpfNormalizado: cpf,
+      telefone: _txt(b.telefone, 30) || null,
+      whatsapp: _txt(b.whatsapp, 30) || null, whatsapp_number: waNumber,
+      tipo_perfil: _txt(b.perfil, 40) || null, preferencia_contato: _txt(b.preferencia, 20) || null,
+      cod_uf: codUf, cod_municipio: codMun, nome_municipio: _txt(b.nomeMunicipio, 120) || null,
+    };
+
+    const usersCol = db.collection('usuarios');
+    const uq = await usersCol.where('email', '==', email).limit(1).get();
+    let userId;
+    if (!uq.empty) {
+      const uDoc = uq.docs[0];
+      userId = uDoc.id;
+      const ativa = await uDoc.ref.collection('assinaturas').where('status', '==', 'ativa').limit(1).get();
+      if (!ativa.empty) {
+        return json(res, 409, { ok: false, code: 'ja_assinante', message: 'Este e-mail já possui uma assinatura ativa. Acesse pelo app ou peça um novo link de acesso.' });
+      }
+      // Não sobrescreve dados já preenchidos (nome, CPF...): só completa o que está vazio
+      const u = uDoc.data() || {};
+      const completar = {};
+      for (const [k, v] of Object.entries(perfilCampos)) {
+        if (v && (u[k] === undefined || u[k] === null || u[k] === '')) completar[k] = v;
+      }
+      if (b.whatsapp && u.whatsapp_optin === undefined) {
+        completar.whatsapp_optin = b.whatsappOptin ?? true;
+        completar.whatsapp_optin_em = FV.serverTimestamp();
+      }
+      completar.updatedAt = FV.serverTimestamp();
+      await uDoc.ref.update(completar);
+    } else {
+      const novo = await usersCol.add({
+        ...perfilCampos, email, ativo: false, plano_status: 'pendente_pagamento',
+        whatsapp_optin: b.whatsapp ? (b.whatsappOptin ?? true) : false,
+        whatsapp_optin_em: b.whatsapp ? FV.serverTimestamp() : null,
+        plano_slug: plano.plano_slug || null, plano_ciclo: String(ciclo), features: plano.features || null,
+        origem, data_cadastro: FV.serverTimestamp(), updatedAt: FV.serverTimestamp(),
+      });
+      userId = novo.id;
+    }
+
+    const agora = new Date();
+    const renovacao = new Date(agora);
+    renovacao.setMonth(renovacao.getMonth() + ciclo);
+    const dadosAssinatura = {
+      planId: plano.id, plano_slug: plano.plano_slug || null, plano_nome: plano.nome || null,
+      ciclo: String(ciclo), ciclo_meses: ciclo, tipos_selecionados: tiposIds,
+      valor_original: preco.totalBruto, valor_desconto: preco.desconto, valor_final: preco.total,
+      amountCentavos: preco.amountCentavos, valor_base_mensal: preco.baseMensal,
+      valor_mensal_contratado: preco.valor_mensal_contratado, desconto_mensal: preco.desconto_mensal,
+      desconto_pct: preco.desconto_pct, tem_fidelizacao: preco.tem_fidelizacao,
+      data_fim_fidelizacao: preco.tem_fidelizacao ? TS.fromDate(preco.data_fim_fidelizacao) : null,
+      cupom: cupom ? cupomCodigo : null, cupom_utilizado: cupom ? cupom.codigo : null,
+      features_snapshot: plano.features || null,
+      municipios_plano: [{ cod_municipio: codMun, nome: _txt(b.nomeMunicipio, 120) || codMun, uf: codUf }, ...extras],
+      data_inicio: TS.fromDate(agora), data_proxima_renovacao: TS.fromDate(renovacao),
+      status: 'pendente_pagamento', paymentProvider: 'mercadopago', orderId: null, pedidoId: null, origem,
+      email, cpfNormalizado: cpf, cod_uf: codUf, cod_municipio: codMun,
+      preco_calculado_servidor: true, gratuidade_elegivel: preco.amountCentavos === 0,
+      updatedAt: FV.serverTimestamp(),
+    };
+
+    const assCol = usersCol.doc(userId).collection('assinaturas');
+    const pend = await assCol.where('status', '==', 'pendente_pagamento').get();
+    const reuso = pend.docs
+      .filter((d) => d.data().planId === plano.id && Number(d.data().ciclo_meses) === ciclo)
+      .sort((x, y) => (y.data().data_cadastro?.toMillis?.() || 0) - (x.data().data_cadastro?.toMillis?.() || 0))[0];
+    let assinaturaId;
+    if (reuso) {
+      await reuso.ref.update(dadosAssinatura);
+      assinaturaId = reuso.id;
+    } else {
+      assinaturaId = (await assCol.add({ ...dadosAssinatura, data_cadastro: FV.serverTimestamp() })).id;
+    }
+
+    return json(res, 200, {
+      ok: true, userId, assinaturaId, gratuito: preco.amountCentavos === 0,
+      amountCentavos: preco.amountCentavos, total: preco.total, planoNome: plano.nome || null,
+      planoSlug: plano.plano_slug || null, cicloMeses: ciclo, tiposSelecionados: tiposIds,
+      cupomCodigo: cupom ? cupom.codigo : null, email,
+    });
+  } catch (err) {
+    console.error('[criar-assinatura]', err);
+    return json(res, 500, { ok: false, message: 'Não foi possível concluir o cadastro. Tente novamente.' });
+  }
+}
+
 // ─── Helpers de formatação e placeholders ─────────────────────────────────────
 
 function formatDateBR(date) {
@@ -1538,7 +1744,7 @@ export default async function handler(req, res) {
     // Validar assinatura apenas para webhooks (não para criar-pedido / status-pedido)
     const acao = (req.query && req.query.acao) ? String(req.query.acao) : null;
     const acoesPublicas = [
-      'criar-pedido', 'status-pedido', 'ativar-sessao', 'validar-sessao',
+      'criar-assinatura', 'criar-pedido', 'status-pedido', 'ativar-sessao', 'validar-sessao',
       'encerrar-sessao', 'gerar-cobranca-cancelamento', 'salvar-quiz', 
       'quiz-historico', 'quiz-resumo-geral', 'regenerar-token-ativacao', 'admin-enviar-link-acesso', 'solicitar-link-acesso',
       'quiz-iniciar', 'quiz-abandonar'
@@ -1632,17 +1838,22 @@ export default async function handler(req, res) {
       return _handleGerarCobrancaCancelamento(req, res);
     }
 
-    // ── POST ?acao=criar-pedido ───────────────────────────────────────────────
+// ── POST ?acao=criar-assinatura ────────────────────────────────────────────
+    if (req.method === 'POST' && acao === 'criar-assinatura') {
+      return _handleCriarAssinatura(req, res);
+    }
+
+    // ── POST ?acao=criar-pedido
     if (req.method === 'POST' && acao === 'criar-pedido') {
       const body = req.body || {};
       const { userId, assinaturaId } = body;
-      const amountCentavos = parseInt(body.amountCentavos, 10);
-      const descricao = body.descricao || 'Assinatura';
+      let amountCentavos = 0; // definido pelo servidor (ver "PREÇO DO SERVIDOR" abaixo)
+      let descricao = 'Assinatura';
       const installmentsMax = body.installmentsMax ? Math.max(1, parseInt(body.installmentsMax, 10)) : 1;
       const dataPrimeiroVencimento = body.dataPrimeiroVencimento || null;
-      const nome = body.nome || '';
-      const email = body.email || '';
-      const cpf = body.cpf || '';
+      let nome = '';  
+      let email = '';
+      let cpf = '';
       const metodosPagamento = Array.isArray(body.metodosPagamento) ? body.metodosPagamento : null;
 
       // fix #14: validar parâmetros incluindo valor mínimo de R$ 0,50
@@ -1650,9 +1861,60 @@ export default async function handler(req, res) {
         return json(res, 400, { ok: false, message: 'userId e assinaturaId são obrigatórios.' });
       }
 
-      if (isNaN(amountCentavos) || amountCentavos < 0) {
-        return json(res, 400, { ok: false, message: 'amountCentavos inválido.' });
+// 🔒 PREÇO DO SERVIDOR: valor, cupom e tipo de assinatura NÃO vêm do navegador.
+      // Recalcula a partir do plano e das escolhas gravadas na assinatura (validadas em criar-assinatura).
+      const assinRefCP = db.collection('usuarios').doc(userId).collection('assinaturas').doc(assinaturaId);
+      const [assinSnapCP, usuarioSnapCP] = await Promise.all([assinRefCP.get(), db.collection('usuarios').doc(userId).get()]);
+      if (!assinSnapCP.exists || !usuarioSnapCP.exists) {
+        return json(res, 404, { ok: false, message: 'Assinatura não encontrada.' });
       }
+      const assinCP = assinSnapCP.data();
+      const usuarioCP = usuarioSnapCP.data() || {};
+      if (!['pendente_pagamento', 'pagamento_recusado'].includes(assinCP.status)) {
+        return json(res, 409, { ok: false, message: 'Assinatura não está pendente de pagamento.' });
+      }
+      const planoSnapCP = await db.collection('planos').doc(String(assinCP.planId || '_')).get();
+      if (!planoSnapCP.exists) return json(res, 400, { ok: false, message: 'Plano da assinatura não encontrado.' });
+      const planoCP = { id: planoSnapCP.id, ...planoSnapCP.data() };
+      const cicloCP = Number(assinCP.ciclo_meses) || 3;
+      const tiposCP = Array.isArray(assinCP.tipos_selecionados) ? assinCP.tipos_selecionados : [];
+      if (!tiposCP.length) return json(res, 400, { ok: false, message: 'Assinatura sem newsletters selecionadas.' });
+      const maxMunCP = Math.max(1, Number(planoCP.features?.max_municipios) || 1);
+      if (Array.isArray(assinCP.municipios_plano) && assinCP.municipios_plano.length > maxMunCP) {
+        return json(res, 400, { ok: false, message: 'Municípios acima do limite do plano.' });
+      }
+      let cupomCP = null;
+      if (assinCP.cupom_utilizado) {
+        try { cupomCP = await _lerCupomValido(assinCP.cupom_utilizado, planoCP.id, cicloCP); }
+        catch (e) { return json(res, 400, { ok: false, message: `Cupom inválido: ${e.message}` }); }
+      }
+      const inicioCP = assinCP.data_inicio?.toDate?.() || new Date();
+      const precoCP = calcularPrecoAssinatura(planoCP, tiposCP, cupomCP, cicloCP, inicioCP);
+      if (precoCP.amountCentavos === 0 && !cupomCP) {
+        return json(res, 400, { ok: false, message: 'Plano sem preço configurado. Entre em contato com o suporte.' });
+      }
+      if (precoCP.amountCentavos > 0 && precoCP.amountCentavos < 50) {
+        return json(res, 400, { ok: false, message: 'Valor mínimo de cobrança não atingido.' });
+      }
+      amountCentavos = precoCP.amountCentavos;
+      descricao = `Assinatura ${planoCP.nome || 'Radar SIOPE'}`.slice(0, 120);
+      nome = usuarioCP.nome || '';
+      email = assinCP.email || usuarioCP.email || '';
+      cpf = assinCP.cpfNormalizado || usuarioCP.cpfNormalizado || '';
+      body.cupomCodigo = cupomCP ? cupomCP.codigo : null;
+      body.tipoAssinatura = amountCentavos === 0 ? 'gratuidade' : 'padrao';
+      body.planId = planoCP.id;
+      body.ciclo_meses = cicloCP;
+      // O documento da assinatura é gravável pelo navegador até a Etapa 4: regrava o que deriva do preço
+      await assinRefCP.update({
+        amountCentavos, valor_original: precoCP.totalBruto, valor_desconto: precoCP.desconto, valor_final: precoCP.total,
+        valor_base_mensal: precoCP.baseMensal, valor_mensal_contratado: precoCP.valor_mensal_contratado,
+        desconto_mensal: precoCP.desconto_mensal, desconto_pct: precoCP.desconto_pct, tem_fidelizacao: precoCP.tem_fidelizacao,
+        data_fim_fidelizacao: precoCP.tem_fidelizacao ? admin.firestore.Timestamp.fromDate(precoCP.data_fim_fidelizacao) : null,
+        features_snapshot: planoCP.features || null, plano_slug: planoCP.plano_slug || null, plano_nome: planoCP.nome || null,
+        cupom_utilizado: cupomCP ? cupomCP.codigo : null, preco_calculado_servidor: true,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
 
       // fix #9: validar back_urls antes de chamar o MP
       const backUrlSuccess = process.env.MP_BACK_URL_SUCCESS;
@@ -1676,26 +1938,6 @@ export default async function handler(req, res) {
         }
       } catch (err) {
         console.warn('[criar-pedido] Verificação de assinatura ativa falhou (não bloqueante):', err.message);
-      }
-
-      // 🔒 Gratuidade (valor 0) só com cupom válido de 100% e assinatura pendente do próprio usuário.
-      // O valor vem do navegador: sem esta trava, qualquer requisição com 0 ativaria o plano.
-      if (amountCentavos === 0) {
-        let cupomIntegral = false;
-        if (body.cupomCodigo) {
-          const cupSnap = await db.collection('cupons').where('codigo', '==', body.cupomCodigo).limit(1).get();
-          if (!cupSnap.empty) {
-            const cup = cupSnap.docs[0].data();
-            cupomIntegral = cup.tipo === 'percentual' && Number(cup.valor) === 100;
-          }
-        }
-        if (!cupomIntegral) {
-          return json(res, 400, { ok: false, message: 'Assinatura gratuita exige um cupom válido de 100%.' });
-        }
-        const assinGrat = await db.collection('usuarios').doc(userId).collection('assinaturas').doc(assinaturaId).get();
-        if (!assinGrat.exists || assinGrat.data().status !== 'pendente_pagamento') {
-          return json(res, 409, { ok: false, message: 'Assinatura não está pendente de pagamento.' });
-        }
       }
 
       const pedidosRef = db.collection('usuarios').doc(userId)
