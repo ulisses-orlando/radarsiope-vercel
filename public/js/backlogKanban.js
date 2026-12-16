@@ -17,7 +17,11 @@
 
 let backlog = [];
 
-const backlogRef = db.collection("backlog");
+try {
+  const backlogRef = db.collection("backlog");
+} catch (error) {
+  console.error("Erro ao inicializar referência do backlog:", error);
+}
 
 // Adicionar novo item
 async function adicionarItemBacklog() {
