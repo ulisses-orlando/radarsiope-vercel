@@ -173,7 +173,7 @@ async function carregarNewsletters() {
     const enviadaIcon = d.enviada
       ? `<span style="color:green; font-size:18px;">✔️</span>`
       : `<span style="color:red; font-size:18px;">❌</span>`;
-    const VitrineLeads = d.Vitrine_Leads
+    const VitrineLeads = d.vitrine_leads
       ? `<span style="color:green; font-size:18px;">✔️</span>`
       : `<span style="color:red; font-size:18px;">❌</span>`;
 
