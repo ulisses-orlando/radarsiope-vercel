@@ -173,6 +173,9 @@ async function carregarNewsletters() {
     const enviadaIcon = d.enviada
       ? `<span style="color:green; font-size:18px;">✔️</span>`
       : `<span style="color:red; font-size:18px;">❌</span>`;
+    const VitrineLeads = d.Vitrine_Leads
+      ? `<span style="color:green; font-size:18px;">✔️</span>`
+      : `<span style="color:red; font-size:18px;">❌</span>`;
 
     const tr = document.createElement('tr');
     tr.innerHTML = `
@@ -180,7 +183,8 @@ async function carregarNewsletters() {
       <td>${d.edicao || ''}</td>
       <td>${d.titulo || ''}</td>
       <td>${tipoNome}</td>
-      <td>${d.classificacao || 'Básica'}</td>
+      <td>${d.classificacao || 'Básica'}</td> 
+      <td style="text-align:center;">${VitrineLeads}</td>
       <td style="text-align:center;">${enviadaIcon}</td>
       <td>
         <span class="icon-btn" title="Editar" onclick="abrirModalNewsletter('${doc.id}', true)">✏️</span>
