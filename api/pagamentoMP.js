@@ -1181,8 +1181,172 @@ async function _handleCriarAssinatura(req, res) {
   }
 }
 
-// ─── Helpers de formatação e placeholders ─────────────────────────────────────
+// ─── Painel do assinante: solicitações de suporte gravadas pelo SERVIDOR ───────
+// O navegador envia uid + session_id; o servidor valida a sessão (mesmas regras do
+// validar-sessao) e usa o assinaturaId da SESSÃO, nunca o enviado na requisição.
+const _TIPOS_SOLICITACAO = ['treinamento', 'consultoria', 'newsletters', 'outros'];
+const _MAX_ABERTAS = 5;
+const _MAX_DESC = 2000;
 
+async function _exigirSessaoAssinante(req, res) {
+  const { uid, session_id } = req.body || {};
+  if (!uid || !session_id) { json(res, 401, { ok: false, motivo: 'sessao_ausente', message: 'Sessão ausente.' }); return null; }
+  const snap = await db.collection('usuarios').doc(String(uid)).collection('sessoes').doc(String(session_id)).get();
+  if (!snap.exists) { json(res, 401, { ok: false, motivo: 'sessao_nao_encontrada', message: 'Sessão inválida.' }); return null; }
+  const s = snap.data();
+  if (!s.ativo) { json(res, 401, { ok: false, motivo: s.desativado_motivo || 'sessao_invalida', message: 'Sessão encerrada.' }); return null; }
+  const ultimoMs = _msDe(s.ultimo_acesso) || _msDe(s.criado_em);
+  if (ultimoMs && Date.now() - ultimoMs > SESSAO_INATIVIDADE_DIAS * 24 * 60 * 60 * 1000) {
+    json(res, 401, { ok: false, motivo: 'inatividade', message: 'Sessão expirada por inatividade.' }); return null;
+  }
+  return { uid: String(uid), assinaturaId: s.assinaturaId || null };
+}
+
+const _contadorPendencias = () => db.collection('admin_contadores').doc('pendencias');
+
+async function _handlePainelSolicitacao(req, res, acao) {
+  try {
+    const sess = await _exigirSessaoAssinante(req, res);
+    if (!sess) return;
+    const b = req.body || {};
+    const col = db.collection('usuarios').doc(sess.uid).collection('solicitacoes');
+    const FV = admin.firestore.FieldValue;
+
+    if (acao === 'painel-solicitacao-criar') {
+      const tipo = String(b.tipo || '').trim().toLowerCase();
+      const descricao = String(b.descricao || '').trim();
+      if (!_TIPOS_SOLICITACAO.includes(tipo)) return json(res, 400, { ok: false, message: 'Tipo de solicitação inválido.' });
+      if (descricao.length < 3) return json(res, 400, { ok: false, message: 'Descreva sua solicitação.' });
+      if (descricao.length > _MAX_DESC) return json(res, 400, { ok: false, message: `A descrição pode ter até ${_MAX_DESC} caracteres.` });
+      if (!(await _limiteTaxa('pn_' + sess.uid, 10, 60 * 60 * 1000))) {
+        return json(res, 429, { ok: false, message: 'Muitas solicitações em pouco tempo. Tente novamente mais tarde.' });
+      }
+      const abertas = await col.where('status', '==', 'aberta').get();
+      if (abertas.docs.length >= _MAX_ABERTAS) {
+        return json(res, 429, { ok: false, message: `Você já tem ${_MAX_ABERTAS} solicitações abertas. Aguarde o retorno ou cancele alguma.` });
+      }
+      const ref = col.doc();
+      const batch = db.batch();
+      batch.set(ref, { tipo, descricao, status: 'aberta', data_solicitacao: new Date().toISOString(), assinaturaId: sess.assinaturaId });
+      batch.set(_contadorPendencias(), { solicitacoes: FV.increment(1) }, { merge: true });
+      await batch.commit();
+      return json(res, 200, { ok: true, solicitacaoId: ref.id });
+    }
+
+    const id = String(b.solicitacaoId || '').trim();
+    if (!id) return json(res, 400, { ok: false, message: 'Solicitação não informada.' });
+    const ref = col.doc(id);
+
+    if (acao === 'painel-solicitacao-editar') {
+      const descricao = String(b.descricao || '').trim();
+      if (descricao.length < 3 || descricao.length > _MAX_DESC) return json(res, 400, { ok: false, message: `A descrição deve ter de 3 a ${_MAX_DESC} caracteres.` });
+      const r = await db.runTransaction(async (tx) => {
+        const snap = await tx.get(ref);
+        if (!snap.exists) return 404;
+        if (snap.data().status !== 'aberta') return 409;
+        tx.update(ref, { descricao, editada_em: new Date().toISOString() });
+        return 200;
+      });
+      if (r === 404) return json(res, 404, { ok: false, message: 'Solicitação não encontrada.' });
+      if (r === 409) return json(res, 409, { ok: false, message: 'Só é possível editar solicitações abertas.' });
+      return json(res, 200, { ok: true });
+    }
+
+    if (acao === 'painel-solicitacao-cancelar') {
+      const r = await db.runTransaction(async (tx) => {
+        const snap = await tx.get(ref);
+        if (!snap.exists) return 404;
+        if (snap.data().status !== 'aberta') return 409;
+        tx.update(ref, { status: 'cancelada', cancelada_em: new Date().toISOString() });
+        tx.set(_contadorPendencias(), { solicitacoes: FV.increment(-1) }, { merge: true });
+        return 200;
+      });
+      if (r === 404) return json(res, 404, { ok: false, message: 'Solicitação não encontrada.' });
+      if (r === 409) return json(res, 409, { ok: false, message: 'Só é possível cancelar solicitações abertas.' });
+      return json(res, 200, { ok: true });
+    }
+
+    return json(res, 400, { ok: false, message: 'Ação inválida.' });
+  } catch (err) {
+    console.error('[painel-solicitacao]', err);
+    return json(res, 500, { ok: false, message: 'Não foi possível concluir. Tente novamente.' });
+  }
+}
+
+// ─── Cancelamento pelo painel: a multa é calculada pelo SERVIDOR ──────────────
+// Mesma fórmula que o painel usava no navegador (meses usados × desconto mensal dentro da fidelização).
+function _calcularMultaFidelizacao(assin, agora = new Date()) {
+  let inicio = assin.data_inicio?.toDate?.() || (assin.data_inicio ? new Date(assin.data_inicio) : null);
+  if (!inicio || isNaN(inicio)) inicio = agora;
+  const fim = assin.data_fim_fidelizacao?.toDate?.() || null;
+  const temFid = !!assin.tem_fidelizacao && !!fim;
+  const dentroFid = temFid && agora < fim;
+  const mesesUsados = Math.max(1, Math.ceil((agora - inicio) / (30 * 24 * 60 * 60 * 1000)));
+  const descontoMensal = Number(assin.desconto_mensal) || 0;
+  const valorMulta = dentroFid ? Math.round(descontoMensal * mesesUsados * 100) / 100 : 0;
+  return { inicio, fim, temFid, dentroFid, mesesUsados, descontoMensal, valorMulta };
+}
+
+async function _handlePainelCancelamento(req, res, acao) {
+  try {
+    const sess = await _exigirSessaoAssinante(req, res);
+    if (!sess) return;
+    const userRef = db.collection('usuarios').doc(sess.uid);
+
+    // Assinatura da SESSÃO (ou, se a sessão não tiver, a primeira ativa)
+    let assinDoc = null;
+    if (sess.assinaturaId) {
+      const s = await userRef.collection('assinaturas').doc(sess.assinaturaId).get();
+      if (s.exists && ['ativa', 'aprovada'].includes(s.data().status)) assinDoc = { id: s.id, data: s.data() };
+    }
+    if (!assinDoc) {
+      const q = await userRef.collection('assinaturas').where('status', '==', 'ativa').limit(1).get();
+      if (!q.empty) assinDoc = { id: q.docs[0].id, data: q.docs[0].data() };
+    }
+    if (!assinDoc) return json(res, 409, { ok: false, message: 'Nenhuma assinatura ativa encontrada para solicitar cancelamento.' });
+
+    const solCol = userRef.collection('solicitacoes');
+    const abertas = await solCol.where('status', '==', 'aberta').get();
+    const jaTemCancelamento = abertas.docs.some((d) => d.data().tipo === 'cancelamento');
+    const m = _calcularMultaFidelizacao(assinDoc.data);
+
+    if (acao === 'painel-cancelamento-simular') {
+      return json(res, 200, {
+        ok: true, assinaturaId: assinDoc.id, jaTemCancelamento,
+        plano: assinDoc.data.plano_nome || assinDoc.data.plano_slug || 'Plano',
+        ciclo: assinDoc.data.ciclo_meses || assinDoc.data.ciclo || null,
+        inicio: m.inicio.toISOString(), fimFid: m.fim ? m.fim.toISOString() : null,
+        mesesUsados: m.mesesUsados, valorMulta: m.valorMulta, descontoMensal: m.descontoMensal, temFid: m.temFid, dentroFid: m.dentroFid,
+      });
+    }
+
+    if (acao === 'painel-cancelamento-solicitar') {
+      if (jaTemCancelamento) return json(res, 409, { ok: false, message: 'Você já tem uma solicitação de cancelamento em análise.' });
+      if (!(await _limiteTaxa('pc_' + sess.uid, 5, 60 * 60 * 1000))) {
+        return json(res, 429, { ok: false, message: 'Muitas tentativas. Tente novamente mais tarde.' });
+      }
+      const descricao = String(req.body?.descricao || '').trim().slice(0, _MAX_DESC) || 'Solicitação de cancelamento via painel do assinante';
+      const ref = solCol.doc();
+      const batch = db.batch();
+      batch.set(ref, {
+        tipo: 'cancelamento', descricao, status: 'aberta', data_solicitacao: new Date().toISOString(), assinaturaId: assinDoc.id,
+        calculo_multa: {
+          tem_fidelizacao: m.temFid, meses_usados: m.mesesUsados, desconto_mensal: m.descontoMensal,
+          valor_ajuste: m.valorMulta, dentro_periodo: m.dentroFid, data_fim_fidelizacao: m.fim ? m.fim.toISOString() : null,
+        },
+      });
+      batch.set(_contadorPendencias(), { solicitacoes: admin.firestore.FieldValue.increment(1) }, { merge: true });
+      await batch.commit();
+      return json(res, 200, { ok: true, solicitacaoId: ref.id, valorMulta: m.valorMulta });
+    }
+    return json(res, 400, { ok: false, message: 'Ação inválida.' });
+  } catch (err) {
+    console.error('[painel-cancelamento]', err);
+    return json(res, 500, { ok: false, message: 'Não foi possível concluir. Tente novamente.' });
+  }
+}
+
+// ─── Helpers de formatação e placeholders ─────────────────────────────────────
 function formatDateBR(date) {
   if (!date) return '';
   const d = new Date(date.seconds ? date.seconds * 1000 : date);
@@ -1744,7 +1908,9 @@ export default async function handler(req, res) {
     // Validar assinatura apenas para webhooks (não para criar-pedido / status-pedido)
     const acao = (req.query && req.query.acao) ? String(req.query.acao) : null;
     const acoesPublicas = [
-      'criar-assinatura', 'criar-pedido', 'status-pedido', 'ativar-sessao', 'validar-sessao',
+      'criar-assinatura', 'painel-solicitacao-criar', 'painel-solicitacao-editar', 'painel-solicitacao-cancelar', 
+      'painel-cancelamento-simular', 'painel-cancelamento-solicitar', 'criar-pedido',
+      'status-pedido', 'ativar-sessao', 'validar-sessao',
       'encerrar-sessao', 'gerar-cobranca-cancelamento', 'salvar-quiz', 
       'quiz-historico', 'quiz-resumo-geral', 'regenerar-token-ativacao', 'admin-enviar-link-acesso', 'solicitar-link-acesso',
       'quiz-iniciar', 'quiz-abandonar'
@@ -1838,9 +2004,19 @@ export default async function handler(req, res) {
       return _handleGerarCobrancaCancelamento(req, res);
     }
 
-// ── POST ?acao=criar-assinatura ────────────────────────────────────────────
+    // ── POST ?acao=criar-assinatura ────────────────────────────────────────────
     if (req.method === 'POST' && acao === 'criar-assinatura') {
       return _handleCriarAssinatura(req, res);
+    }
+
+    // ── POST ?acao=painel-solicitacao-* ───────────────────────────────────────
+    if (req.method === 'POST' && ['painel-solicitacao-criar', 'painel-solicitacao-editar', 'painel-solicitacao-cancelar'].includes(acao)) {
+      return _handlePainelSolicitacao(req, res, acao);
+    }
+
+    // ── POST ?acao=painel-cancelamento-* ──────────────────────────────────────
+    if (req.method === 'POST' && ['painel-cancelamento-simular', 'painel-cancelamento-solicitar'].includes(acao)) {
+      return _handlePainelCancelamento(req, res, acao);
     }
 
     // ── POST ?acao=criar-pedido
