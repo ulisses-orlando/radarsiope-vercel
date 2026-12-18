@@ -248,6 +248,26 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 // ─── ENVIO DE SOLICITAÇÃO (ATUALIZADA COM FLUXO DE CANCELAMENTO) ─────────────
+// ─── Chamadas ao servidor do painel (autenticadas pela sessão do app) ─────────
+async function _apiPainel(acao, corpo = {}) {
+  const usuario = _usuarioSessao();
+  if (!usuario) { _mostrarSemSessao(); throw new Error('Sessão ausente.'); }
+  const session_id = sessionStorage.getItem('rs_tab_session_id') || usuario.session_id;
+  const resp = await fetch('/api/pagamentoMP?acao=' + acao, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...corpo, uid: usuario.id, session_id }),
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (resp.status === 401) { _mostrarSemSessao(); throw new Error(data.message || 'Sessão inválida.'); }
+  if (!resp.ok || !data.ok) {
+    const e = new Error(data.message || `Erro ${resp.status}`);
+    e.status = resp.status;
+    throw e;
+  }
+  return data;
+}
+
 async function enviarSolicitacao() {
   const usuario = _usuarioSessao();
   if (!usuario) { _mostrarSemSessao(); return; }
@@ -271,84 +291,58 @@ async function enviarSolicitacao() {
 
   // ✅ Fluxo normal
   try {
-    await db.collection('usuarios').doc(usuario.id).collection('solicitacoes').add({
-      tipo, descricao, status: 'aberta', data_solicitacao: new Date().toISOString()
-    });
-    await db.collection('admin_contadores').doc('pendencias').set({ solicitacoes: firebase.firestore.FieldValue.increment(1) }, { merge: true });
+    await _apiPainel('painel-solicitacao-criar', { tipo, descricao });
     if (feedback) feedback.innerHTML = `<span style="color:#22c55e">✅ Solicitação enviada com sucesso!</span>`;
     if (descEl) descEl.value = '';
     carregarHistoricoSolicitacoes(usuario.id);
   } catch (err) {
     console.error('[suporte]', err);
-    if (feedback) feedback.innerHTML = `<span style="color:#ef4444">❌ Erro ao enviar.</span>`;
+    if (feedback) {
+      feedback.innerHTML = '';
+      const aviso = document.createElement('span');
+      aviso.style.color = '#ef4444';
+      aviso.textContent = '❌ ' + (err.message || 'Erro ao enviar.');
+      feedback.appendChild(aviso);
+    }
   }
 }
 
 // ─── MODAL + CÁLCULO DE CANCELAMENTO ──────────────────────────────────────────
 async function _processarSolicitacaoCancelamento(uid, descricao) {
-  // 1. Buscar assinatura ativa
-  const snap = await db.collection('usuarios').doc(uid)
-    .collection('assinaturas').where('status', 'in', ['ativa', 'aprovada']).limit(1).get();
-
-  if (snap.empty) {
-    alert('⚠️ Nenhuma assinatura ativa encontrada para solicitar cancelamento.');
+  // 1. O servidor localiza a assinatura ativa e calcula a multa
+  let sim;
+  try {
+    sim = await _apiPainel('painel-cancelamento-simular');
+  } catch (err) {
+    alert('⚠️ ' + (err.message || 'Não foi possível simular o cancelamento.'));
+    return;
+  }
+  if (sim.jaTemCancelamento) {
+    alert('⚠️ Você já tem uma solicitação de cancelamento em análise.');
     return;
   }
 
-  const assin = snap.docs[0].data();
-  const assinId = snap.docs[0].id;
-
-  // 2. Calcular valores da multa
-  const agora = new Date();
-  const dataInicio = assin.data_inicio?.toDate?.() || new Date(assin.data_inicio);
-  const dataFimFid = assin.data_fim_fidelizacao?.toDate?.() || null;
-  const temFid = !!assin.tem_fidelizacao && !!dataFimFid;
-  const dentroFid = temFid && agora < dataFimFid;
-
-  const msUsados = agora - dataInicio;
-  const mesesUsados = Math.max(1, Math.ceil(msUsados / (30 * 24 * 60 * 60 * 1000)));
-  const descontoMensal = Number(assin.desconto_mensal) || 0;
-  const valorMulta = dentroFid ? Math.round(descontoMensal * mesesUsados * 100) / 100 : 0;
-
-  // 3. Exibir modal de confirmação
+  // 2. Exibir modal de confirmação
   _abrirModalConfirmacaoCancelamento({
-    plano: assin.plano_nome || assin.plano_slug || 'Plano',
-    ciclo: assin.ciclo_meses || assin.ciclo || '—',
-    inicio: dataInicio.toLocaleDateString('pt-BR'),
-    fimFid: dataFimFid ? dataFimFid.toLocaleDateString('pt-BR') : 'Não se aplica',
-    mesesUsados,
-    valorMulta,
-    descontoMensal,
-    temFid,
+    plano: sim.plano,
+    ciclo: sim.ciclo || '—',
+    inicio: new Date(sim.inicio).toLocaleDateString('pt-BR'),
+    fimFid: sim.fimFid ? new Date(sim.fimFid).toLocaleDateString('pt-BR') : 'Não se aplica',
+    mesesUsados: sim.mesesUsados,
+    valorMulta: sim.valorMulta,
+    descontoMensal: sim.descontoMensal,
+    temFid: sim.temFid,
     onConfirm: async () => {
-      // 4. Salvar no Firestore APÓS confirmação
+      // 3. O servidor recalcula a multa e registra a solicitação
       try {
-        await db.collection('usuarios').doc(uid).collection('solicitacoes').add({
-          tipo: 'cancelamento',
-          descricao: descricao || 'Solicitação de cancelamento via painel do assinante',
-          status: 'aberta',
-          data_solicitacao: new Date().toISOString(),
-          assinaturaId: assinId,
-          calculo_multa: {
-            tem_fidelizacao: temFid,
-            meses_usados: mesesUsados,
-            desconto_mensal: descontoMensal,
-            valor_ajuste: valorMulta,
-            dentro_periodo: dentroFid,
-            data_fim_fidelizacao: dataFimFid?.toISOString() // ✅ Campo essencial da F1
-          }
-        });
-        await db.collection('admin_contadores').doc('pendencias').set({
-          solicitacoes: firebase.firestore.FieldValue.increment(1)
-        }, { merge: true });
-
+        await _apiPainel('painel-cancelamento-solicitar', { descricao });
         alert('✅ Solicitação enviada! Nossa equipe analisará e entrará em contato, se necessário.');
         document.getElementById('mensagem-suporte').value = '';
         carregarHistoricoSolicitacoes(uid);
         _fecharModalCancelamento();
       } catch (err) {
-        console.error('[cancelamento] Erro ao registrar:', err); // ✅ Debug da F2
-        alert('❌ Erro ao registrar solicitação. Tente novamente.');
+        console.error('[cancelamento] Erro ao registrar:', err);
+        alert('❌ ' + (err.message || 'Erro ao registrar solicitação. Tente novamente.'));
       }
     },
     onCancel: () => {
@@ -357,6 +351,7 @@ async function _processarSolicitacaoCancelamento(uid, descricao) {
   });
 }
 
+// ─── SOLICITAÇÃO DE NOVO LINK DE ACESSO ──────────────────────────────────────
 // ─── RENDERIZAÇÃO DO MODAL ────────────────────────────────────────────────────
 function _abrirModalConfirmacaoCancelamento(dados) {
   _fecharModalCancelamento();
@@ -535,38 +530,33 @@ function editarSolicitacao(uid, solicitacaoId, descricaoAtual) {
   document.getElementById('modal-editar-solicitacao').classList.add('show');
 }
 
-function salvarEdicaoSolicitacao() {
+async function salvarEdicaoSolicitacao() {
   const novaDescricao = document.getElementById('nova-descricao').value.trim();
   if (!novaDescricao) { mostrarMensagem('A descrição não pode estar vazia.'); return; }
-
-  db.collection('usuarios')
-    .doc(solicitacaoEmEdicao.usuarioId)
-    .collection('solicitacoes')
-    .doc(solicitacaoEmEdicao.solicitacaoId)
-    .update({ descricao: novaDescricao })
-    .then(() => {
-      fecharModalEdicao();
-      carregarHistoricoSolicitacoes(solicitacaoEmEdicao.usuarioId);
-    })
-    .catch(err => { console.error(err); mostrarMensagem('Erro ao atualizar.'); });
+  const { usuarioId, solicitacaoId } = solicitacaoEmEdicao;
+  try {
+    await _apiPainel('painel-solicitacao-editar', { solicitacaoId, descricao: novaDescricao });
+    fecharModalEdicao();
+    carregarHistoricoSolicitacoes(usuarioId);
+  } catch (err) {
+    console.error(err);
+    mostrarMensagem(err.message || 'Erro ao atualizar.');
+  }
 }
 
 function fecharModalEdicao() {
   document.getElementById('modal-editar-solicitacao').classList.remove('show');
 }
 
-function cancelarSolicitacao(uid, solicitacaoId) {
+async function cancelarSolicitacao(uid, solicitacaoId) {
   if (!confirm('Deseja realmente cancelar esta solicitação?')) return;
-  db.collection('usuarios').doc(uid).collection('solicitacoes').doc(solicitacaoId)
-    .update({ status: 'cancelada' })
-    .then(() => carregarHistoricoSolicitacoes(uid))
-    .catch(err => { console.error(err); mostrarMensagem('Erro ao cancelar.'); });
-
-  db.collection('admin_contadores').doc('pendencias').set(
-    { solicitacoes: firebase.firestore.FieldValue.increment(-1) },
-    { merge: true }
-  );
-
+  try {
+    await _apiPainel('painel-solicitacao-cancelar', { solicitacaoId });
+    carregarHistoricoSolicitacoes(uid);
+  } catch (err) {
+    console.error(err);
+    mostrarMensagem(err.message || 'Erro ao cancelar.');
+  }
 }
 
 // ─── Expandir mensagem admin ──────────────────────────────────────────────────
