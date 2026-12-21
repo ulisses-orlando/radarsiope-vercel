@@ -1361,7 +1361,7 @@ function _supabase() {
   }
   return _sbAdmin;
 }
-const _escHtml = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+//const _escHtml = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 function _aplicarPlaceholdersLead(tpl, d) {
   const v = {
