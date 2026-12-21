@@ -9,6 +9,7 @@ import { processarResultadoQuiz } from '../lib/academiaCore.js';
 import { exigirAdmin } from '../lib/authAdmin.js';
 import { enviarEmail } from '../lib/email.js';
 import { calcularPrecoAssinatura } from '../lib/precoAssinatura.js';
+import { createClient } from '@supabase/supabase-js';
 
 // Inicializa Firebase (atenção ao formato da PRIVATE_KEY no Vercel: use \\n)
 if (!admin.apps.length) {
@@ -1346,6 +1347,463 @@ async function _handlePainelCancelamento(req, res, acao) {
   }
 }
 
+// ─── Captura de lead: o SERVIDOR decide (token, validade, limite de trial, e-mail) ───
+const _LIMITE_TRIAL = 3;
+const _PERFIS_LEAD = ['prefeito', 'secretario', 'tecnico', 'contador', 'pesquisador', 'cacs', 'cidadao'];
+const _PREFS_LEAD = ['E-mail', 'WhatsApp', 'Ligação'];
+let _sbAdmin = null;
+function _supabase() {
+  if (!_sbAdmin) {
+    const url = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
+    const key = process.env.VITE_SUPABASE_SERVICE_KEY || process.env.SUPABASE_SERVICE_KEY;
+    if (!url || !key) throw new Error('Supabase não configurado no servidor.');
+    _sbAdmin = createClient(url, key, { auth: { persistSession: false } });
+  }
+  return _sbAdmin;
+}
+const _escHtml = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+function _aplicarPlaceholdersLead(tpl, d) {
+  const v = {
+    nome: _escHtml(d.nome), email: _escHtml(d.email), tipo: _escHtml(d.interesses.join(', ')), interesse: _escHtml(d.interesses.join(', ')),
+    uf: _escHtml(d.cod_uf), municipio: _escHtml(d.nome_municipio), cargo: _escHtml(d.perfil), preferencia_contato: _escHtml(d.preferencia_contato),
+    link_ativacao: d.link_ativacao || '',
+  };
+  return String(tpl || '').replace(/{{\s*(\w+)\s*}}/gi, (m, k) => (v[k.toLowerCase()] !== undefined ? v[k.toLowerCase()] : m));
+}
+
+async function _enviarRespostaAutomaticaLead(momento, dados) {
+  try {
+    const snap = await db.collection('respostas_automaticas').where('momento_envio', '==', momento)
+      .where('ativo', '==', true).where('enviar_automaticamente', '==', true).get();
+    for (const doc of snap.docs) {
+      const msg = doc.data();
+      try { await enviarEmail({ para: dados.email, assunto: String(msg.titulo || 'Radar SIOPE'), html: _aplicarPlaceholdersLead(msg.mensagem_html, dados) }); }
+      catch (e) { console.error('[captura-lead] falha ao enviar e-mail automático:', e.message); }
+    }
+  } catch (e) { console.error('[captura-lead] respostas automáticas:', e.message); }
+}
+
+async function _gerarLinkAcessoTrial(sb, leadId) {
+  const v = await db.collection('newsletters').where('vitrine_leads', '==', true).where('enviada', '==', true).limit(1).get();
+  if (v.empty) throw new Error('Nenhuma edição configurada como vitrine para leads.');
+  const newsletterId = v.docs[0].id;
+  const token = crypto.randomBytes(16).toString('hex');
+  const { data, error } = await sb.from('leads_envios').insert({
+    lead_id: leadId, newsletter_id: newsletterId, data_envio: new Date().toISOString(), status: 'enviado',
+    token_acesso: token, expira_em: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString(), origem: 'trial',
+  }).select('id').single();
+  if (error) throw new Error(`Erro ao inserir em leads_envios: ${error.message}`);
+  const b64 = Buffer.from(`nid=${newsletterId}&env=${data.id}&uid=${leadId}&token=${token}`).toString('base64');
+  const base = (process.env.NEXT_PUBLIC_BASE_URL || 'https://app.radarsiope.com.br').replace(/\/$/, '');
+  return `${base}/verNewsletterComToken.html?d=${encodeURIComponent(b64)}`;
+}
+
+async function _handleCapturaLead(req, res) {
+  try {
+    const b = req.body || {};
+    const nome = String(b.nome || '').trim().slice(0, 120);
+    const email = String(b.email || '').trim().toLowerCase().slice(0, 160);
+    const telefone = String(b.telefone || '').trim().slice(0, 20);
+    const perfil = String(b.perfil || '');
+    const preferencia = String(b.preferencia || '');
+    const mensagem = String(b.mensagem || '').trim().slice(0, 2000);
+    const interesses = [...new Set((Array.isArray(b.interesses) ? b.interesses : []).map((x) => String(x).trim().slice(0, 60)).filter(Boolean))].slice(0, 20);
+    const codUf = String(b.codUf || '').trim().toUpperCase().slice(0, 2);
+    const codMun = String(b.codMunicipio || '').replace(/\D/g, '').slice(0, 6);
+    const nomeMun = String(b.nomeMunicipio || '').trim().slice(0, 120);
+    const origemBruta = String(b.origem || '').trim();
+    const origem = /^[a-z0-9_-]{1,40}$/i.test(origemBruta) ? origemBruta : 'origem_nao_informada';
+    const telDig = telefone.replace(/\D/g, '');
+
+    const erro = (m) => json(res, 400, { ok: false, message: m });
+    if (nome.length < 3) return erro('Nome deve ter pelo menos 3 caracteres.');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return erro('E-mail inválido.');
+    if (telDig.length < 10 || telDig.length > 11) return erro('Telefone inválido.');
+    if (!_PERFIS_LEAD.includes(perfil)) return erro('Selecione o perfil.');
+    if (!_PREFS_LEAD.includes(preferencia)) return erro('Selecione uma preferência de contato.');
+    if (!interesses.length) return erro('Selecione pelo menos um interesse.');
+    if (!/^[A-Z]{2}$/.test(codUf) || codMun.length !== 6) return erro('Informe o estado e o município.');
+
+    const ip = String(req.headers?.['x-forwarded-for'] || req.socket?.remoteAddress || '').split(',')[0].trim();
+    const h = (s) => crypto.createHash('sha256').update(String(s)).digest('hex').slice(0, 24);
+    if (!(await _limiteTaxa('cl_ip_' + h(ip), 15, 10 * 60 * 1000)) || !(await _limiteTaxa('cl_em_' + h(email), 5, 10 * 60 * 1000))) {
+      return json(res, 429, { ok: false, message: 'Muitas tentativas. Aguarde alguns minutos e tente novamente.' });
+    }
+
+    const sb = _supabase();
+    const dadosLead = { nome, nome_lowercase: nome.toLowerCase(), email, telefone, perfil, mensagem: mensagem || null, interesses,
+      preferencia_contato: preferencia, origem, cod_uf: codUf, cod_municipio: codMun, nome_municipio: nomeMun };
+    const rpc = async (nomeRpc, args) => { const { error } = await sb.rpc(nomeRpc, args); if (error) throw new Error(`${nomeRpc}: ${error.message}`); };
+    const pDados = { p_email: email, p_nome: nome, p_telefone: telefone, p_perfil: perfil, p_interesses: interesses, p_preferencia_contato: preferencia,
+      p_origem: origem, p_cod_uf: codUf, p_cod_municipio: codMun, p_nome_municipio: nomeMun };
+    const atualizarDados = () => rpc('lead_atualizar_dados', { ...pDados, p_mensagem: mensagem || null });
+    const atualizarStatus = (status, respondida, resposta) => rpc('lead_atualizar_status', { p_email: email, p_status: status,
+      p_mensagem_respondida: respondida, p_mensagem_respondida_em: respondida ? new Date().toISOString() : null, p_mensagem_resposta: resposta });
+    const atualizarCompleto = (status, msgOverride) => rpc('lead_atualizar', { ...pDados, p_mensagem: msgOverride !== undefined ? msgOverride : (mensagem || null),
+      p_status: status, p_mensagem_respondida: false, p_mensagem_respondida_em: null, p_mensagem_resposta: null });
+    const inserirNovo = async () => {
+      const { data, error } = await sb.from('leads').insert([{ ...dadosLead, status: 'Novo', data_criacao: new Date().toISOString() }]).select();
+      if (error) throw error;
+      return data[0].id;
+    };
+    const registrarFalha = async (err) => {
+      try { await atualizarStatus('Trial com falha', false, `⚠️ Falha ao gerar acesso trial: ${String(err?.message || err).slice(0, 300)}`); } catch (e) { console.error('[captura-lead] falha ao registrar falha:', e.message); }
+    };
+
+    const { data: existenteId, error: errBusca } = await sb.rpc('lead_buscar_por_email', { p_email: email });
+    if (errBusca) throw new Error('lead_buscar_por_email: ' + errBusca.message);
+
+    let leadId, tipoMensagem = 'primeiro_contato', linkAcesso = null, mensagemModal = null, enviarAuto = true, mensagemParaContagem = mensagem || null;
+    const MSG_TRIAL = 'Acesso de demonstração (72h) enviado automaticamente por e-mail.';
+
+    if (origem === 'trial') {
+      if (!existenteId) {
+        leadId = await inserirNovo();
+        try { linkAcesso = await _gerarLinkAcessoTrial(sb, leadId); tipoMensagem = 'acesso_trial'; await atualizarStatus('Trial enviado', true, MSG_TRIAL); }
+        catch (err) { console.error('[captura-lead] trial:', err.message); if (!linkAcesso) await registrarFalha(err); }
+      } else {
+        leadId = existenteId;
+        const { data: cont, error: errCont } = await sb.rpc('contar_acessos_trial', { p_lead_id: leadId });
+        if (errCont) throw new Error('contar_acessos_trial: ' + errCont.message);
+        const anterior = cont || 0;
+        if (anterior < _LIMITE_TRIAL) {
+          await atualizarDados();
+          try {
+            linkAcesso = await _gerarLinkAcessoTrial(sb, leadId); tipoMensagem = 'acesso_trial_recorrente';
+            await atualizarStatus('Trial enviado', true, MSG_TRIAL);
+            mensagemModal = `Prontinho! Enviamos o link de acesso de demonstração para o seu e-mail. Esta foi a solicitação nº ${anterior + 1} de ${_LIMITE_TRIAL} disponíveis.`;
+          } catch (err) { console.error('[captura-lead] trial:', err.message); if (!linkAcesso) await registrarFalha(err); }
+        } else {
+          const contagem = `${anterior + 1}ª solicitação de acesso trial`;
+          await atualizarCompleto('Trial esgotado', (mensagem ? mensagem + ' ' : '') + '(' + contagem + ')');
+          tipoMensagem = 'limite_acesso_trial'; enviarAuto = false; mensagemParaContagem = contagem;
+          mensagemModal = 'Você já utilizou todas as suas solicitações de acesso de demonstração. Nossa equipe vai entrar em contato em breve para apresentar o plano ideal para você.';
+        }
+      }
+    } else if (!existenteId) { leadId = await inserirNovo(); }
+    else { leadId = existenteId; await atualizarCompleto('Novo'); }
+
+    if (enviarAuto) {
+      await _enviarRespostaAutomaticaLead(tipoMensagem, { nome, email, interesses, perfil, preferencia_contato: preferencia, cod_uf: codUf, nome_municipio: nomeMun, link_ativacao: linkAcesso });
+    }
+    try {
+      const inc = {};
+      if (!['acesso_trial', 'acesso_trial_recorrente'].includes(tipoMensagem)) inc.leads_novos = admin.firestore.FieldValue.increment(1);
+      if (mensagemParaContagem) inc.leads_mensagens = admin.firestore.FieldValue.increment(1);
+      if (Object.keys(inc).length) await db.collection('admin_contadores').doc('pendencias').set(inc, { merge: true });
+    } catch (e) { console.warn('[captura-lead] contador:', e.message); }
+
+    return json(res, 200, { ok: true, mensagemModal });
+  } catch (err) {
+    console.error('[captura-lead]', err);
+    return json(res, 500, { ok: false, message: 'Não foi possível enviar agora. Tente novamente em instantes.' });
+  }
+}
+
+// ─── App (verNewsletterComToken): ações gravadas pelo SERVIDOR ─────────────────
+// Identifica o chamador: assinante (uid + session_id, validados no Firestore) ou
+// lead (uid + env + token, validados no Supabase com a chave de servidor).
+const _LIMITE_COMPARTILHAMENTO_LEAD = 5;
+const _REACOES_VALIDAS = ['decepcionou', 'regular', 'bom', 'muito_bom', 'excelente'];
+const _FEEDBACK_MAX = 500;
+
+const _igualSeguro = (a, b) => {
+  const x = Buffer.from(String(a ?? '')), y = Buffer.from(String(b ?? ''));
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+};
+
+// Autoridade do token, da validade e da contagem de acessos do lead.
+// contar=true (só app-registrar-acesso) incrementa acessos_totais e sinaliza compartilhamento.
+async function _validarEnvioLead(b, { contar = false } = {}) {
+  const env = String(b.env ?? ''), leadId = String(b.uid ?? ''), token = String(b.token ?? '');
+  const falha = (status, motivo, message) => ({ erro: { status, motivo, message } });
+  if (!/^\d+$/.test(env) || !/^\d+$/.test(leadId) || !token) return falha(401, 'link_invalido', 'Link inválido.');
+
+  const sb = _supabase();
+  const { data: row, error } = await sb.from('leads_envios').select('*').eq('id', env).eq('lead_id', leadId).maybeSingle();
+  if (error) throw new Error('leads_envios: ' + error.message);
+  if (!row) return falha(404, 'envio_nao_encontrado', 'Envio não encontrado.');
+  if (!row.token_acesso || !_igualSeguro(row.token_acesso, token)) return falha(401, 'token_invalido', 'Token inválido.');
+  if (row.expira_em && Date.now() > new Date(row.expira_em).getTime()) return falha(410, 'expirado', 'Este link expirou.');
+
+  let total = row.acessos_totais || 0;
+  if (contar) {
+    total += 1;
+    const { error: eUp } = await sb.from('leads_envios')
+      .update({ ultimo_acesso: new Date().toISOString(), acessos_totais: total }).eq('id', env);
+    if (eUp) console.warn('[app] contagem de acessos:', eUp.message);
+  }
+  if (row.origem !== 'trial' && total > _LIMITE_COMPARTILHAMENTO_LEAD) {
+    if (contar) {
+      const { error: eSin } = await sb.from('leads_envios').update({ sinalizacao_compartilhamento: true }).eq('id', env);
+      if (eSin) console.warn('[app] sinalização:', eSin.message);
+    }
+    return falha(403, 'compartilhamento', 'Identificamos múltiplos acessos.');
+  }
+  return {
+    lead: {
+      leadId, envioId: env, newsletterId: row.newsletter_id || null, origem: row.origem || null,
+      expiraEm: row.expira_em || null, acessosTotais: total, criadoEm: row.criado_em || row.data_envio || null,
+    },
+  };
+}
+
+// Retorna { tipo:'assinante', uid, assinaturaId } | { tipo:'lead', leadId, ... } | null (resposta de erro já enviada).
+async function _identificarChamador(req, res, { contar = false, soAssinante = false } = {}) {
+  const b = req.body || {};
+  if (b.session_id) {
+    const sess = await _exigirSessaoAssinante(req, res);
+    return sess ? { tipo: 'assinante', ...sess } : null;
+  }
+  if (!soAssinante && b.env && b.token) {
+    const r = await _validarEnvioLead(b, { contar });
+    if (r.erro) { json(res, r.erro.status, { ok: false, motivo: r.erro.motivo, message: r.erro.message }); return null; }
+    return { tipo: 'lead', ...r.lead };
+  }
+  json(res, 401, { ok: false, motivo: 'identificacao_ausente', message: 'Identificação ausente.' });
+  return null;
+}
+
+const _idVotante = (c) => (c.tipo === 'assinante' ? 'a_' + c.uid : 'l_' + c.leadId);
+
+// Lead só interage com a edição vinculada ao seu envio.
+const _leadForaDaEdicao = (c, nid) => c.tipo === 'lead' && c.newsletterId && c.newsletterId !== nid;
+
+async function _handleAppRegistrarAcesso(req, res) {
+  const c = await _identificarChamador(req, res, { contar: true });
+  if (!c) return;
+  if (c.tipo !== 'lead') return json(res, 400, { ok: false, message: 'Ação exclusiva de leads.' });
+  return json(res, 200, {
+    ok: true, newsletterId: c.newsletterId, origem: c.origem, expiraEm: c.expiraEm,
+    acessosTotais: c.acessosTotais, criadoEm: c.criadoEm,
+  });
+}
+
+async function _handleAppReagir(req, res) {
+  const c = await _identificarChamador(req, res);
+  if (!c) return;
+  const b = req.body || {};
+  const nid = String(b.newsletterId || '').trim();
+  const chave = String(b.chave || '');
+  if (!nid || !_REACOES_VALIDAS.includes(chave)) return json(res, 400, { ok: false, message: 'Dados inválidos.' });
+  if (_leadForaDaEdicao(c, nid)) return json(res, 403, { ok: false, message: 'Este link não dá acesso a esta edição.' });
+
+  const votante = _idVotante(c);
+  if (!(await _limiteTaxa('rx_' + votante, 60, 60 * 60 * 1000))) {
+    return json(res, 429, { ok: false, message: 'Muitas reações em pouco tempo.' });
+  }
+  const FV = admin.firestore.FieldValue;
+  const nlRef = db.collection('newsletters').doc(nid);
+  const votoRef = nlRef.collection('reacoes').doc(votante);
+  // O voto anterior vem do servidor (reacoes/{votante}), não do navegador: impede inflar/deflar contadores.
+  const minha = await db.runTransaction(async (tx) => {
+    const [nl, voto] = await Promise.all([tx.get(nlRef), tx.get(votoRef)]);
+    if (!nl.exists) return undefined;
+    const anterior = voto.exists ? voto.data().chave : null;
+    if (anterior === chave) {
+      tx.update(nlRef, { [`reactions.${chave}`]: FV.increment(-1) });
+      tx.delete(votoRef);
+      return null;
+    }
+    const upd = { [`reactions.${chave}`]: FV.increment(1) };
+    if (anterior) upd[`reactions.${anterior}`] = FV.increment(-1);
+    tx.update(nlRef, upd);
+    tx.set(votoRef, { chave, atualizado_em: new Date() });
+    return chave;
+  });
+  if (minha === undefined) return json(res, 404, { ok: false, message: 'Edição não encontrada.' });
+  return json(res, 200, { ok: true, minha });
+}
+
+async function _handleAppFeedback(req, res) {
+  const c = await _identificarChamador(req, res);
+  if (!c) return;
+  const b = req.body || {};
+  const nid = String(b.newsletterId || '').trim();
+  const texto = String(b.texto || '').trim();
+  if (!nid || !texto) return json(res, 400, { ok: false, message: 'Escreva seu feedback.' });
+  if (texto.length > _FEEDBACK_MAX) return json(res, 400, { ok: false, message: `O feedback pode ter até ${_FEEDBACK_MAX} caracteres.` });
+  if (_leadForaDaEdicao(c, nid)) return json(res, 403, { ok: false, message: 'Este link não dá acesso a esta edição.' });
+
+  const votante = _idVotante(c);
+  if (!(await _limiteTaxa('fb_' + votante, 5, 60 * 60 * 1000))) {
+    return json(res, 429, { ok: false, message: 'Muitos envios em pouco tempo. Tente novamente mais tarde.' });
+  }
+  const nlRef = db.collection('newsletters').doc(nid);
+  if (!(await nlRef.get()).exists) return json(res, 404, { ok: false, message: 'Edição não encontrada.' });
+
+  // Identidade vem do servidor, nunca do corpo da requisição.
+  let quem;
+  if (c.tipo === 'assinante') {
+    const uRef = db.collection('usuarios').doc(c.uid);
+    const [uSnap, aSnap] = await Promise.all([
+      uRef.get(),
+      c.assinaturaId ? uRef.collection('assinaturas').doc(c.assinaturaId).get() : Promise.resolve(null),
+    ]);
+    const u = uSnap.exists ? uSnap.data() : {};
+    const a = aSnap && aSnap.exists ? aSnap.data() : {};
+    quem = { segmento: 'assinante', plano: a.plano_slug || a.plano || null, email: u.email || null, usuario_id: c.uid, nome: u.nome || null };
+  } else {
+    const { data: l } = await _supabase().from('leads').select('nome,email').eq('id', c.leadId).maybeSingle();
+    quem = { segmento: 'lead', plano: null, email: l?.email || null, usuario_id: c.leadId, nome: l?.nome || null };
+  }
+  const batch = db.batch();
+  batch.set(nlRef.collection('feedbacks').doc(), {
+    texto, ...quem, data: admin.firestore.Timestamp.now(), respondido: false,
+  });
+  batch.set(_contadorPendencias(), { feedbacks: admin.firestore.FieldValue.increment(1) }, { merge: true });
+  await batch.commit();
+  return json(res, 200, { ok: true });
+}
+
+async function _handleAppGruposAtivos(req, res) {
+  const c = await _identificarChamador(req, res, { soAssinante: true });
+  if (!c) return;
+  if (!c.assinaturaId) return json(res, 400, { ok: false, message: 'Assinatura não encontrada na sessão.' });
+  // assinaturaId vem da SESSÃO, nunca do corpo da requisição.
+  await db.collection('usuarios').doc(c.uid).collection('assinaturas').doc(c.assinaturaId)
+    .update({ links_grupos_ativos: true });
+  return json(res, 200, { ok: true });
+}
+
+async function _handleApp(req, res, acao) {
+  try {
+    if (acao === 'app-registrar-acesso') return await _handleAppRegistrarAcesso(req, res);
+    if (acao === 'app-reagir') return await _handleAppReagir(req, res);
+    if (acao === 'app-feedback') return await _handleAppFeedback(req, res);
+    if (acao === 'app-grupos-ativos') return await _handleAppGruposAtivos(req, res);
+  } catch (err) {
+    console.error('[' + acao + ']', err);
+    return json(res, 500, { ok: false, message: 'Não foi possível concluir agora. Tente novamente em instantes.' });
+  }
+}
+
+// ─── Fale Conosco do app: mensagens, sugestões e votos gravados pelo SERVIDOR ───
+const _FC_MAX_CHARS = 250;
+const _FC_TIPOS_ADMIN = ['mensagem_admin', 'resposta_feedback'];
+const _tsMsSrv = (ts) => {
+  if (!ts) return null;
+  if (typeof ts.toMillis === 'function') return ts.toMillis();
+  if (ts.seconds !== undefined) return ts.seconds * 1000;
+  if (ts._seconds !== undefined) return ts._seconds * 1000;
+  return new Date(ts).getTime();
+};
+// Mesmas regras de janela do faleConosco.js (_validarJanelaCiclo)
+function _validarJanelaCicloSrv(ciclo, acao) {
+  if (!ciclo) return { valido: false, erro: 'Nenhum ciclo configurado.' };
+  if (ciclo.status === 'inativo' || ciclo.status === 'encerrado') return { valido: false, erro: 'Ciclo encerrado ou inativo.' };
+  const agora = Date.now();
+  const ini = _tsMsSrv(ciclo[acao === 'votacao' ? 'inicio_votacao' : 'inicio_indicacao']);
+  const fim = _tsMsSrv(ciclo[acao === 'votacao' ? 'fim_votacao' : 'fim_indicacao']);
+  const rotulo = acao === 'votacao' ? 'de votação' : 'de sugestão de tema';
+  if (!ini || agora < ini) return { valido: false, erro: `O período ${rotulo} ainda não abriu.` };
+  if (fim && agora > fim) return { valido: false, erro: `O período ${rotulo} já encerrou.` };
+  return { valido: true };
+}
+// Início do mês no horário de Brasília (UTC-3)
+function _inicioMesBrasilia(agora = new Date()) {
+  const sp = new Date(agora.getTime() - 3 * 3600000);
+  return new Date(Date.UTC(sp.getUTCFullYear(), sp.getUTCMonth(), 1) + 3 * 3600000);
+}
+
+async function _handleFaleConosco(req, res, acao) {
+  try {
+    const sess = await _exigirSessaoAssinante(req, res);
+    if (!sess) return;
+    const b = req.body || {};
+    const userRef = db.collection('usuarios').doc(sess.uid);
+    const solCol = userRef.collection('solicitacoes');
+    const FV = admin.firestore.FieldValue;
+
+    if (acao === 'fc-solicitacao-criar') {
+      const tipo = String(b.tipo || '');
+      const texto = String(b.texto || '').trim();
+      if (!['mensagem', 'sugestao_tema'].includes(tipo)) return json(res, 400, { ok: false, message: 'Tipo inválido.' });
+      if (!texto) return json(res, 400, { ok: false, message: 'Escreva sua mensagem.' });
+      if (texto.length > _FC_MAX_CHARS) return json(res, 400, { ok: false, message: `A mensagem pode ter até ${_FC_MAX_CHARS} caracteres.` });
+      if (!(await _limiteTaxa('fc_' + sess.uid, 20, 60 * 60 * 1000))) return json(res, 429, { ok: false, message: 'Muitos envios em pouco tempo. Tente novamente mais tarde.' });
+
+      let ciclo = null;
+      if (tipo === 'sugestao_tema') {
+        const uSnap = await userRef.get();
+        const quota = Number((uSnap.data() || {}).features?.sugestao_tema_quota) || 0;
+        if (quota === 0) return json(res, 403, { ok: false, message: 'Seu plano não permite sugestões de tema.' });
+        const inicioMes = _inicioMesBrasilia().toISOString();
+        const doMes = await solCol.where('tipo', '==', 'sugestao_tema').get();
+        const uso = doMes.docs.filter((d) => d.data().data_solicitacao && d.data().data_solicitacao >= inicioMes).length;
+        if (uso >= quota) return json(res, 409, { ok: false, message: 'Cota mensal de sugestões esgotada.' });
+        const ciclos = await db.collection('ciclos_votacao').orderBy('inicio_indicacao', 'desc').limit(5).get();
+        for (const d of ciclos.docs) {
+          const c = { id: d.id, ...d.data() };
+          if (_validarJanelaCicloSrv(c, 'indicacao').valido) { ciclo = c; break; }
+        }
+        if (!ciclo) return json(res, 409, { ok: false, message: 'Não há ciclo de indicação aberto no momento.' });
+      }
+
+      const ref = solCol.doc();
+      const batch = db.batch();
+      batch.set(ref, { tipo, descricao: texto, status: 'aberta', data_solicitacao: new Date().toISOString() });
+      if (ciclo) {
+        batch.set(db.collection('sugestoes_publicas').doc(`sugestao_${ref.id}`), {
+          solicitacao_ref: ref.path, texto_preview: texto.substring(0, 100) + (texto.length > 100 ? '...' : ''),
+          autor_uid: sess.uid, votos: 0, votantes: [], status: 'ativa', ciclo_id: ciclo.id,
+          periodo: new Date(_tsMsSrv(ciclo.inicio_indicacao)).toISOString().slice(0, 7), criado_em: new Date(), atualizado_em: new Date(),
+        });
+      }
+      batch.set(_contadorPendencias(), { solicitacoes: FV.increment(1) }, { merge: true });
+      await batch.commit();
+      return json(res, 200, { ok: true, solicitacaoId: ref.id });
+    }
+
+    if (acao === 'fc-responder' || acao === 'fc-marcar-lida') {
+      const id = String(b.solicitacaoId || '').trim();
+      if (!id) return json(res, 400, { ok: false, message: 'Mensagem não informada.' });
+      const ref = solCol.doc(id);
+      const snap = await ref.get();
+      if (!snap.exists) return json(res, 404, { ok: false, message: 'Mensagem não encontrada.' });
+      const doc = snap.data();
+      if (acao === 'fc-marcar-lida') {
+        if (!_FC_TIPOS_ADMIN.includes(doc.tipo) && !doc.resposta) return json(res, 409, { ok: false, message: 'Mensagem não pode ser marcada como lida.' });
+        await ref.update({ lida: true });
+        return json(res, 200, { ok: true });
+      }
+      const texto = String(b.texto || '').trim();
+      if (!_FC_TIPOS_ADMIN.includes(doc.tipo)) return json(res, 409, { ok: false, message: 'Só é possível responder mensagens enviadas pela equipe.' });
+      if (!texto || texto.length > 1000) return json(res, 400, { ok: false, message: 'A resposta deve ter de 1 a 1000 caracteres.' });
+      await ref.update({ resposta_assinante: texto, lida: true });
+      return json(res, 200, { ok: true });
+    }
+
+    if (acao === 'fc-votar') {
+      const sugId = String(b.sugestaoId || '').trim();
+      if (!sugId) return json(res, 400, { ok: false, message: 'Sugestão não informada.' });
+      const ref = db.collection('sugestoes_publicas').doc(sugId);
+      const r = await db.runTransaction(async (tx) => {
+        const snap = await tx.get(ref);
+        if (!snap.exists) return { st: 404, message: 'Sugestão não encontrada.' };
+        const s = snap.data();
+        if (s.status !== 'ativa') return { st: 409, message: 'Esta sugestão não está aberta para votos.' };
+        const cSnap = await tx.get(db.collection('ciclos_votacao').doc(String(s.ciclo_id || '_')));
+        if (!cSnap.exists) return { st: 409, message: 'Ciclo não encontrado.' };
+        const val = _validarJanelaCicloSrv({ id: cSnap.id, ...cSnap.data() }, 'votacao');
+        if (!val.valido) return { st: 409, message: val.erro };
+        const votantes = Array.isArray(s.votantes) ? s.votantes : [];
+        const jaVotou = votantes.includes(sess.uid);
+        const novos = jaVotou ? votantes.filter((u) => u !== sess.uid) : [...votantes, sess.uid];
+        tx.update(ref, { votantes: novos, votos: novos.length, atualizado_em: new Date() });
+        return { st: 200, votou: !jaVotou, votos: novos.length };
+      });
+      if (r.st !== 200) return json(res, r.st, { ok: false, message: r.message });
+      return json(res, 200, { ok: true, votou: r.votou, votos: r.votos });
+    }
+    return json(res, 400, { ok: false, message: 'Ação inválida.' });
+  } catch (err) {
+    console.error('[fale-conosco]', err);
+    return json(res, 500, { ok: false, message: 'Não foi possível concluir. Tente novamente.' });
+  }
+}
+
 // ─── Helpers de formatação e placeholders ─────────────────────────────────────
 function formatDateBR(date) {
   if (!date) return '';
@@ -1908,12 +2366,14 @@ export default async function handler(req, res) {
     // Validar assinatura apenas para webhooks (não para criar-pedido / status-pedido)
     const acao = (req.query && req.query.acao) ? String(req.query.acao) : null;
     const acoesPublicas = [
-      'criar-assinatura', 'painel-solicitacao-criar', 'painel-solicitacao-editar', 'painel-solicitacao-cancelar', 
+      'criar-assinatura', 'fc-solicitacao-criar', 'fc-responder', 'fc-marcar-lida', 'fc-votar','captura-lead', 'painel-solicitacao-criar', 
+      'painel-solicitacao-editar', 'painel-solicitacao-cancelar', 
       'painel-cancelamento-simular', 'painel-cancelamento-solicitar', 'criar-pedido',
       'status-pedido', 'ativar-sessao', 'validar-sessao',
       'encerrar-sessao', 'gerar-cobranca-cancelamento', 'salvar-quiz', 
       'quiz-historico', 'quiz-resumo-geral', 'regenerar-token-ativacao', 'admin-enviar-link-acesso', 'solicitar-link-acesso',
-      'quiz-iniciar', 'quiz-abandonar'
+      'quiz-iniciar', 'quiz-abandonar',
+      'app-registrar-acesso', 'app-reagir', 'app-feedback', 'app-grupos-ativos'
     ];
 
     if (!acao || !acoesPublicas.includes(acao)) {
@@ -2019,6 +2479,21 @@ export default async function handler(req, res) {
       return _handlePainelCancelamento(req, res, acao);
     }
 
+    // ── POST ?acao=captura-lead ───────────────────────────────────────────────
+    if (req.method === 'POST' && acao === 'captura-lead') {
+      return _handleCapturaLead(req, res);
+    }
+
+    // ── POST ?acao=app-* ──────────────────────────────────────────────────────
+    if (req.method === 'POST' && ['app-registrar-acesso', 'app-reagir', 'app-feedback', 'app-grupos-ativos'].includes(acao)) {
+      return _handleApp(req, res, acao);
+    }
+
+    // ── POST ?acao=fc-* ───────────────────────────────────────────────────────
+    if (req.method === 'POST' && ['fc-solicitacao-criar', 'fc-responder', 'fc-marcar-lida', 'fc-votar'].includes(acao)) {
+      return _handleFaleConosco(req, res, acao);
+    }
+    
     // ── POST ?acao=criar-pedido
     if (req.method === 'POST' && acao === 'criar-pedido') {
       const body = req.body || {};
@@ -2037,7 +2512,7 @@ export default async function handler(req, res) {
         return json(res, 400, { ok: false, message: 'userId e assinaturaId são obrigatórios.' });
       }
 
-// 🔒 PREÇO DO SERVIDOR: valor, cupom e tipo de assinatura NÃO vêm do navegador.
+      // 🔒 PREÇO DO SERVIDOR: valor, cupom e tipo de assinatura NÃO vêm do navegador.
       // Recalcula a partir do plano e das escolhas gravadas na assinatura (validadas em criar-assinatura).
       const assinRefCP = db.collection('usuarios').doc(userId).collection('assinaturas').doc(assinaturaId);
       const [assinSnapCP, usuarioSnapCP] = await Promise.all([assinRefCP.get(), db.collection('usuarios').doc(userId).get()]);
