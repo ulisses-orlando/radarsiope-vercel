@@ -524,88 +524,97 @@ function _fecharQuizModal() {
 // ────────────────────────────────────────────────────────────────────────
 
 function _abrirModalHistorico() {
-    document.getElementById('rs-quiz-historico-overlay')?.remove();
-
-    // 🔧 CORREÇÃO: Validação defensiva
-    const tentativas = Array.isArray(_historico?.tentativas) ? _historico.tentativas : [];
-    const tentativas_total = _historico?.tentativas_total || 0;
-    const tentativas_max = _historico?.tentativas_max || _config?.tentativas_max || 3;
+  document.getElementById('rs-quiz-historico-overlay')?.remove();
+  const tentativas = Array.isArray(_historico?.tentativas) ? _historico.tentativas : [];
+  const tentativas_total = _historico?.tentativas_total || 0;
+  const tentativas_max = _historico?.tentativas_max || _config?.tentativas_max || 3;
+  const revisaoLiberada = _historico?.revisao_liberada === true;
+  
+  const linhas = tentativas.map((t, i) => {
+    const numero = tentativas.length - i;
+    const data   = _formatarData(t.criado_em);
+    const status = t.status || 'finalizada';
+    let icone, label, pontuacaoDisplay;
     
-    const revisaoLiberada = _historico?.revisao_liberada === true;
-
-    const linhas = tentativas.map((t, i) => {
-        const numero = tentativas.length - i;   // lista vem do mais recente p/ o mais antigo
-        const data   = _formatarData(t.criado_em);
-        const status = t.status || 'finalizada';
-        let icone, label;
-        if (status === 'abandonada') {
-            icone = '⏸️'; label = 'Abandonada';
-        } else if (t.aprovado) {
-            icone = '✅'; label = 'Aprovado';
-        } else {
-            icone = '❌'; label = 'Não aprovado';
-        }
-        const podeRever = revisaoLiberada && status === 'finalizada'
-                          && Array.isArray(t.detalhes) && t.detalhes.length > 0;
-        return `
-            <div class="rs-quiz-hist-item">
-                <div class="rs-quiz-hist-row">
-                    <span class="rs-quiz-hist-num">${numero}ª</span>
-                    <span class="rs-quiz-hist-score ${t.aprovado ? 'aprovado' : 'reprovado'}">${t.pontuacao ?? 0}%</span>
-                    <span class="rs-quiz-hist-status">${icone} ${label}</span>
-                    <span class="rs-quiz-hist-data">${data}</span>
-                </div>
-                ${podeRever ? `<button type="button" class="rs-quiz-hist-rever" data-idx="${i}">Ver respostas</button>` : ''}
-            </div>
-        `;
-    }).join('');
-
-    const overlay = document.createElement('div');
-    overlay.id    = 'rs-quiz-historico-overlay';
-    overlay.className = 'rs-quiz-overlay';
-    overlay.innerHTML = `
-        <div class="rs-quiz-modal" role="dialog" aria-modal="true" aria-label="Histórico de tentativas">
-            <header id="rs-quiz-header">
-                <div class="rs-quiz-header-left">
-                    <span class="rs-quiz-badge">Quiz</span>
-                    <span>Seus Resultados</span>
-                </div>
-                <button id="rs-quiz-hist-fechar" aria-label="Fechar">✕</button>
-            </header>
-            <div id="rs-quiz-body" style="padding: 20px;">
-                <p class="rs-quiz-hist-meta">
-                    ${tentativas_total} de ${tentativas_max} tentativa${tentativas_max > 1 ? 's' : ''} realizada${tentativas_total > 1 ? 's' : ''}
-                </p>
-                ${!revisaoLiberada && tentativas_total > 0
-                    ? `<p class="rs-quiz-hist-aviso">🔒 As respostas ficam disponíveis após a aprovação ou ao esgotar as tentativas.</p>`
-                    : ''}
-                <div class="rs-quiz-hist-lista">
-                    ${linhas}
-                </div>
-            </div>
-            <footer id="rs-quiz-footer" style="display:flex;">
-                <button id="rs-quiz-hist-ok" type="button">Fechar</button>
-            </footer>
+    if (status === 'abandonada') {
+      icone = '⏸️'; 
+      label = 'Abandonada';
+      pontuacaoDisplay = '—'; // 🔧 CORREÇÃO: não mostra pontuação parcial
+    } else if (t.aprovado) {
+      icone = '✅'; 
+      label = 'Aprovado';
+      pontuacaoDisplay = `${t.pontuacao ?? 0}%`;
+    } else {
+      icone = '❌'; 
+      label = 'Não aprovado';
+      pontuacaoDisplay = `${t.pontuacao ?? 0}%`;
+    }
+    
+    const podeRever = revisaoLiberada && status === 'finalizada'
+                      && Array.isArray(t.detalhes) && t.detalhes.length > 0;
+    
+    return `
+      <div class="rs-quiz-hist-item">
+        <div class="rs-quiz-hist-row">
+          <span class="rs-quiz-hist-num">${numero}ª</span>
+          <span class="rs-quiz-hist-score ${t.aprovado ? 'aprovado' : 'reprovado'}">${pontuacaoDisplay}</span>
+          <span class="rs-quiz-hist-status">${icone} ${label}</span>
+          <span class="rs-quiz-hist-data">${data}</span>
         </div>
+        ${podeRever ? `<button type="button" class="rs-quiz-hist-rever" data-idx="${i}">Ver respostas</button>` : ''}
+      </div>
     `;
-
-    document.body.appendChild(overlay);
-    document.body.style.overflow = 'hidden';
-
-    const fechar = () => {
-        overlay.remove();
-        document.body.style.overflow = '';
-    };
-    document.getElementById('rs-quiz-hist-fechar').addEventListener('click', fechar);
-    document.getElementById('rs-quiz-hist-ok').addEventListener('click', fechar);
-    overlay.querySelectorAll('.rs-quiz-hist-rever').forEach(btn => {
-        btn.addEventListener('click', () => {
-            const i = parseInt(btn.dataset.idx);
-            fechar();
-            _abrirModalRevisao(tentativas[i], tentativas.length - i);
-        });
+  }).join('');
+  
+  const overlay = document.createElement('div');
+  overlay.id    = 'rs-quiz-historico-overlay';
+  overlay.className = 'rs-quiz-overlay';
+  overlay.innerHTML = `
+    <div class="rs-quiz-modal" role="dialog" aria-modal="true" aria-label="Histórico de tentativas">
+      <header id="rs-quiz-header">
+        <div class="rs-quiz-header-left">
+          <span class="rs-quiz-badge">Quiz</span>
+          <span>Seus Resultados</span>
+        </div>
+        <button id="rs-quiz-hist-fechar" aria-label="Fechar">✕</button>
+      </header>
+      <div id="rs-quiz-body" style="padding: 20px;">
+        <p class="rs-quiz-hist-meta">
+          ${tentativas_total} de ${tentativas_max} tentativa${tentativas_max > 1 ? 's' : ''} realizada${tentativas_total > 1 ? 's' : ''}
+        </p>
+        ${!revisaoLiberada && tentativas_total > 0
+          ? `<p class="rs-quiz-hist-aviso">🔒 As respostas ficam disponíveis após a aprovação ou ao esgotar as tentativas.</p>`
+          : ''}
+        <div class="rs-quiz-hist-lista">
+          ${linhas}
+        </div>
+      </div>
+      <footer id="rs-quiz-footer" style="display:flex;">
+        <button id="rs-quiz-hist-ok" type="button">Fechar</button>
+      </footer>
+    </div>
+  `;
+  
+  document.body.appendChild(overlay);
+  document.body.style.overflow = 'hidden';
+  
+  const fechar = () => {
+    overlay.remove();
+    document.body.style.overflow = '';
+  };
+  
+  document.getElementById('rs-quiz-hist-fechar').addEventListener('click', fechar);
+  document.getElementById('rs-quiz-hist-ok').addEventListener('click', fechar);
+  
+  overlay.querySelectorAll('.rs-quiz-hist-rever').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const i = parseInt(btn.dataset.idx);
+      fechar();
+      _abrirModalRevisao(tentativas[i], tentativas.length - i);
     });
-    overlay.addEventListener('click', (e) => { if (e.target === overlay) fechar(); });
+  });
+  
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) fechar(); });
 }
 
 // ────────────────────────────────────────────────────────────────────────
