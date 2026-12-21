@@ -304,169 +304,25 @@ async function processarEnvioInteresse(e) {
     botao.disabled = true;
 
     try {
-        // Campos compartilhados entre INSERT (lead novo) e UPDATE (lead existente).
-        // status/data_criacao ficam de fora daqui porque só fazem sentido no INSERT
-        // (não queremos sobrescrever status/data de criação de um lead reaproveitado).
-        const dadosLead = {
-            nome,
-            nome_lowercase: nome.toLowerCase(),
-            email,
-            telefone,
-            perfil,
-            mensagem: mensagem || null,
-            interesses,
-            preferencia_contato: preferencia,
-            origem: origem,
-            cod_uf: dadosUf.cod_uf,
-            cod_municipio: _cod6(dadosUf.cod_municipio),
-            nome_municipio: dadosUf.nome_municipio,
-        };
-
-        // Busca lead existente por e-mail (RPC — ver nota acima).
-        const leadIdExistente = await buscarLeadPorEmail(email);
-
-        let novoLeadRef;
-        let tipoMensagem = "primeiro_contato";
-        let linkAcesso = null;
-        let mensagemModal = null;
-        let enviarMensagemAutomatica = true;
-        // Valor final gravado no campo `mensagem` do lead — usado pra decidir se
-        // conta no contador leads_mensagens. Conta independente de o texto ter
-        // sido escrito pelo lead ou gerado pelo sistema (ex. no limite de trial).
-        let mensagemParaContagem = mensagem || null;
-
-        if (origem === "trial") {
-            // ── Fluxo trial ────────────────────────────────────────────────
-            if (!leadIdExistente) {
-                // Lead novo: fluxo atual, sem mudança (INSERT continua liberado
-                // para o cliente anônimo via policy existente).
-                const { data, error } = await window.supabase
-                    .from("leads")
-                    .insert([{ ...dadosLead, status: "Novo", data_criacao: new Date().toISOString() }])
-                    .select();
-                if (error) throw error;
-                novoLeadRef = { id: data[0].id };
-
-                try {
-                    linkAcesso = await gerarLinkAcessoTrial(novoLeadRef.id);
-                    tipoMensagem = "acesso_trial";
-                    await atualizarStatusLead(email, {
-                        status: "Trial enviado",
-                        mensagemRespondida: true,
-                        mensagemRespondidaEm: new Date().toISOString(),
-                        mensagemResposta: "Acesso de demonstração (72h) enviado automaticamente por e-mail.",
-                    });
-                } catch (err) {
-                    console.error('[capturaLead] Falha ao gerar acesso trial, mantendo primeiro_contato:', err);
-                    if (!linkAcesso) await _registrarFalhaTrial(email, err);
-                }
-            } else {
-                // Lead existente: contar tentativas anteriores antes de decidir.
-                novoLeadRef = { id: leadIdExistente };
-                const contagemAnterior = await contarAcessosTrial(novoLeadRef.id);
-
-                if (contagemAnterior < LIMITE_ACESSO_TRIAL) {
-                    // Dentro do limite: sempre atualiza os dados de contato...
-                    await atualizarDadosLead(email, dadosLead);
-
-                    // ...e só marca "Trial enviado" se o link for gerado com sucesso.
-                    try {
-                        linkAcesso = await gerarLinkAcessoTrial(novoLeadRef.id);
-                        // Lead recorrente: template de e-mail diferente do trial de
-                        // primeira vez, com saudação de "que bom te ver de novo".
-                        tipoMensagem = "acesso_trial_recorrente";
-                        await atualizarStatusLead(email, {
-                            status: "Trial enviado",
-                            mensagemRespondida: true,
-                            mensagemRespondidaEm: new Date().toISOString(),
-                            mensagemResposta: "Acesso de demonstração (72h) enviado automaticamente por e-mail.",
-                        });
-
-                        mensagemModal = `Prontinho! Enviamos o link de acesso de demonstração para o seu e-mail. Esta foi a solicitação nº ${contagemAnterior + 1} de ${LIMITE_ACESSO_TRIAL} disponíveis.`;
-                    } catch (err) {
-                        console.error('[capturaLead] Falha ao gerar acesso trial, mantendo primeiro_contato:', err);
-                        if (!linkAcesso) await _registrarFalhaTrial(email, err);
-                    }
-                } else {
-                    // Acima do limite: não gera link, não envia e-mail. Uma única
-                    // chamada cobre dados de contato + status + mensagem de contagem.
-                    const tentativaAtual = contagemAnterior + 1;
-                    const mensagemContagem = `${tentativaAtual}ª solicitação de acesso trial`;
-
-                    await atualizarLeadCompleto(email, dadosLead, {
-                        status: "Trial esgotado",
-                        mensagemOverride: mensagem + ' (' + mensagemContagem + ')',
-                        mensagemRespondida: false,
-                        mensagemRespondidaEm: null,
-                        mensagemResposta: null,
-                    });
-
-                    tipoMensagem = "limite_acesso_trial";
-                    enviarMensagemAutomatica = false; // sem e-mail nesse cenário
-                    mensagemModal = "Você já utilizou todas as suas solicitações de acesso de demonstração. Nossa equipe vai entrar em contato em breve para apresentar o plano ideal para você.";
-                    mensagemParaContagem = mensagemContagem;
-                }
-            }
-        } else {
-            // ── Fluxo contato_pelo_site (ou outra origem) ─────────────────
-            if (!leadIdExistente) {
-                const { data, error } = await window.supabase
-                    .from("leads")
-                    .insert([{ ...dadosLead, status: "Novo", data_criacao: new Date().toISOString() }])
-                    .select();
-                if (error) throw error;
-                novoLeadRef = { id: data[0].id };
-            } else {
-                novoLeadRef = { id: leadIdExistente };
-                await atualizarLeadCompleto(email, dadosLead, {
-                    status: "Novo",
-                    mensagemRespondida: false,
-                    mensagemRespondidaEm: null,
-                    mensagemResposta: null,
-                });
-            }
+        // O servidor valida, grava o lead, aplica o limite de acessos de demonstração,
+        // gera o link e envia o e-mail automático (nada disso depende mais do navegador).
+        const resp = await fetch('/api/pagamentoMP?acao=captura-lead', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                nome, email, telefone, perfil, mensagem, interesses, preferencia, origem,
+                codUf: dadosUf.cod_uf,
+                codMunicipio: _cod6(dadosUf.cod_municipio),
+                nomeMunicipio: dadosUf.nome_municipio,
+            }),
+        });
+        const resultado = await resp.json().catch(() => ({}));
+        if (!resp.ok || !resultado.ok) {
+            status.innerText = "⚠️ " + (resultado.message || "Erro ao enviar. Tente novamente.");
+            status.style.color = "red";
+            return;
         }
-
-        // Disparo automático de boas-vindas / acesso trial (pulado quando
-        // origem=trial e limite foi atingido — nesse caso não enviamos e-mail).
-        if (enviarMensagemAutomatica) {
-            await dispararMensagemAutomatica(tipoMensagem, {
-                id: novoLeadRef.id,
-                nome: nome,
-                email: email,
-                interesse: interesses,
-                preferencia_contato: preferencia,
-                uf: dadosUf.cod_uf,
-                municipio: dadosUf.nome_municipio,
-                perfil: perfil,
-                link_ativacao: linkAcesso
-            }, "lead");
-        }
-
-        // Incrementa contadores no admin_contadores
-        try {
-          const _db = window.db;
-          if (_db) {
-            const incrementos = {};
-            // Trial resolvido automaticamente (novo ou recorrente, dentro do
-            // limite) não conta como pendência de "Novo". Todo o resto
-            // (primeiro contato, contato pelo site reaberto, limite de trial
-            // atingido) é pendência real que precisa de atenção do Admin.
-            if (!["acesso_trial", "acesso_trial_recorrente"].includes(tipoMensagem)) {
-              incrementos.leads_novos = firebase.firestore.FieldValue.increment(1);
-            }
-            // Conta como "mensagem" sempre que o campo mensagem do lead foi
-            // preenchido, independente de o texto ter vindo do lead ou ter
-            // sido gerado pelo sistema (ex. contagem de tentativas de trial).
-            if (mensagemParaContagem) {
-              incrementos.leads_mensagens = firebase.firestore.FieldValue.increment(1);
-            }
-            if (Object.keys(incrementos).length) {
-              await _db.collection('admin_contadores').doc('pendencias')
-                .set(incrementos, { merge: true });
-            }
-          }
-        } catch(e) { console.warn('[capturaLead] contador:', e.message); }
+        const mensagemModal = resultado.mensagemModal || null;
 
         status.innerText = "Enviado com sucesso!";
         status.style.color = "green";

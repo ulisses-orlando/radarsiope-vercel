@@ -90,6 +90,27 @@
   }
 
   // ✅ Força atualização do localStorage lendo SÓ o documento do usuário
+  // ── Chamadas ao servidor (autenticadas pela sessão do app) ─────────────────
+  async function _fcApi(acao, corpo = {}) {
+    let sess = {};
+    try { sess = JSON.parse(localStorage.getItem('rs_pwa_session') || '{}'); } catch (e) { /* ignora */ }
+    const uid = sess.uid || window._radarUser?.uid;
+    const session_id = sessionStorage.getItem('rs_tab_session_id') || sess.session_id;
+    if (!uid || !session_id) throw new Error('Sessão não encontrada. Recarregue o app.');
+    const resp = await fetch('/api/pagamentoMP?acao=' + acao, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...corpo, uid, session_id }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (resp.status === 401) {
+      if (typeof window._checarSessaoCritica === 'function') window._checarSessaoCritica();
+      throw new Error(data.message || 'Sessão inválida.');
+    }
+    if (!resp.ok || !data.ok) throw new Error(data.message || `Erro ${resp.status}`);
+    return data;
+  }
+
   window._fcSincronizarFeatures = async function (solId) {
     const user = window._radarUser;
     if (!user || !user.uid) {
@@ -118,9 +139,7 @@
 
       // 4. Marca mensagem como lida
       if (solId) {
-        await window.db.collection('usuarios').doc(user.uid)
-          .collection('solicitacoes').doc(solId)
-          .update({ lida: true });
+        await _fcApi('fc-marcar-lida', { solicitacaoId: solId });
       }
 
       // 5. Feedback visual
@@ -376,11 +395,9 @@
                 ${_esc(msg.resposta_assinante)}
                </div>` : '';
 
-          // Marca como lida no Firestore (fire-and-forget)
+          // Marca como lida pelo servidor (fire-and-forget)
           if (!msg.lida && msg.id && isAssinante) {
-            window.db.collection('usuarios').doc(user.uid)
-              .collection('solicitacoes').doc(msg.id)
-              .update({ lida: true }).catch(() => { });
+            _fcApi('fc-marcar-lida', { solicitacaoId: msg.id }).catch(() => { });
           }
 
           html += `
@@ -432,52 +449,8 @@
     if (btnEnv) { btnEnv.disabled = true; btnEnv.textContent = 'Enviando…'; }
 
     try {
-      // 1️⃣ Validação SERVER-SIDE de quota (assinante)
-      if (user.segmento === 'assinante' && tipo === 'sugestao_tema') {
-        const _sessao = JSON.parse(localStorage.getItem('rs_pwa_session') || '{}');
-        const quota = (_sessao.features || user.features || {}).sugestao_tema_quota || 0;
-        if (quota === 0) throw new Error('Seu plano não permite sugestões de tema.');
-
-        const inicioMes = new Date(); inicioMes.setDate(1); inicioMes.setHours(0, 0, 0, 0);
-        const snap = await window.db.collection('usuarios').doc(user.uid).collection('solicitacoes').where('tipo', '==', 'sugestao_tema').get();
-        const uso = snap.docs.filter(d => d.data().data_solicitacao && new Date(d.data().data_solicitacao) >= inicioMes).length;
-        if (uso >= quota) throw new Error('Cota mensal de sugestões esgotada.');
-      }
-
-      // 2️⃣ Cria a solicitação privada
-      const solicitacaoRef = await window.db.collection('usuarios').doc(user.uid).collection('solicitacoes').add({
-        tipo, descricao: texto, status: 'aberta', data_solicitacao: new Date().toISOString()
-      });
-
-      // 3️⃣ Se for tema, vincula ao ciclo válido e cria documento público
-      if (tipo === 'sugestao_tema') {
-        const ciclosSnap = await window.db.collection('ciclos_votacao').orderBy('inicio_indicacao', 'desc').limit(5).get();
-        let cicloAtivo = null;
-        for (const doc of ciclosSnap.docs) {
-          const cicloData = { id: doc.id, ...doc.data() };
-          if (_validarCicloParaIndicacao(cicloData).valido) {
-            cicloAtivo = cicloData;
-            break;
-          }
-        }
-        if (!cicloAtivo) throw new Error('Não há ciclo de indicação aberto no momento.');
-
-        // Extrai o período com segurança (evita crash com .toDate())
-        const periodoStr = new Date(_tsMs(cicloAtivo.inicio_indicacao)).toISOString().slice(0, 7);
-
-        await window.db.collection('sugestoes_publicas').doc(`sugestao_${solicitacaoRef.id}`).set({
-          solicitacao_ref: solicitacaoRef.path,
-          texto_preview: texto.substring(0, 100) + (texto.length > 100 ? '...' : ''),
-          autor_uid: user.uid, votos: 0, votantes: [],
-          status: 'ativa',
-          ciclo_id: cicloAtivo.id,
-          periodo: periodoStr,
-          criado_em: new Date(), atualizado_em: new Date()
-        });
-      }
-
-      // 4️⃣ Atualiza contador admin
-      await window.db.collection('admin_contadores').doc('pendencias').set({ solicitacoes: firebase.firestore.FieldValue.increment(1) }, { merge: true });
+      // O servidor confere a cota e o ciclo, grava a mensagem/sugestão e atualiza o contador
+      await _fcApi('fc-solicitacao-criar', { tipo, texto });
 
       if (btnEnv) { btnEnv.textContent = '✅ Enviado!'; btnEnv.disabled = true; }
       _historicoCache = null;
@@ -550,9 +523,7 @@
 
     btn.disabled = true; btn.textContent = 'Enviando…';
     try {
-      await window.db.collection('usuarios').doc(user.uid)
-        .collection('solicitacoes').doc(solId)
-        .update({ resposta_assinante: texto, lida: true });
+      await _fcApi('fc-responder', { solicitacaoId: solId, texto });
 
       status.textContent = '✅ Resposta enviada!'; status.style.color = '#22c55e';
       _historicoCache = null;
@@ -669,7 +640,7 @@
 
       let html = `<div class="rs-fc-sep">🗳️ Votação Aberta</div>`;
       sugestoes.forEach((s, i) => {
-        const jaVotou = podeVotar ? localStorage.getItem(`rs_voto_sugestao_${s.id}`) : null;
+        const jaVotou = podeVotar ? (Array.isArray(s.votantes) && s.votantes.includes(user.uid)) : false;
         const voteBtn = podeVotar
           ? `<button class="rs-voto-btn ${jaVotou ? 'votado' : ''}" onclick="window.votarSugestao('${_esc(s.id)}', '${_esc(user.uid)}', '${estadoCiclo.cicloId}')">${jaVotou ? '✅ Votado' : '👍 Votar'}</button>`
           : `<button class="rs-voto-btn" disabled style="opacity:0.4; cursor:not-allowed;">Votação indisponível</button>`;
@@ -701,16 +672,10 @@
   // ── Votar ─────────────────────────────────────────────────────────────────
   window.votarSugestao = async function (sugestaoId, userId, cicloId) { // ✅ AJUSTADO: Recebe cicloId
     try {
-      // ✅ AJUSTADO: Valida datas do ciclo antes de permitir voto
-      const cicloSnap = await window.db.collection('ciclos_votacao').doc(cicloId).get();
-      if (!cicloSnap.exists) throw new Error('Ciclo não encontrado.');
-      const cicloData = { id: cicloSnap.id, ...cicloSnap.data() };
-      const val = _validarJanelaCiclo(cicloData, 'votacao');
-      if (!val.valido) throw new Error(val.erro);
-
-      const lsKey = `rs_voto_sugestao_${sugestaoId}`; const jaVotou = localStorage.getItem(lsKey); const ref = window.db.collection('sugestoes_publicas').doc(sugestaoId);
-      if (jaVotou) { await ref.update({ votos: firebase.firestore.FieldValue.increment(-1), votantes: firebase.firestore.FieldValue.arrayRemove(userId), atualizado_em: new Date() }); localStorage.removeItem(lsKey); }
-      else { await ref.update({ votos: firebase.firestore.FieldValue.increment(1), votantes: firebase.firestore.FieldValue.arrayUnion(userId), atualizado_em: new Date() }); localStorage.setItem(lsKey, 'true'); }
+      // O servidor valida o ciclo, decide se o voto entra ou sai (pela lista de votantes) e conta
+      const r = await _fcApi('fc-votar', { sugestaoId });
+      const lsKey = `rs_voto_sugestao_${sugestaoId}`;
+      if (r.votou) localStorage.setItem(lsKey, 'true'); else localStorage.removeItem(lsKey);
       _renderDrawer('sugestao_tema');
     } catch (err) { console.error('[faleConosco] voto:', err); alert(err.message || 'Erro ao registrar voto.'); }
   };

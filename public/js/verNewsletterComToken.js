@@ -1234,6 +1234,32 @@ const REACTIONS = [
   { emoji: '🤩', label: 'Excelente', key: 'excelente' },
 ];
 
+// Chama as ações app-* do servidor. Lead: uid + env + token (guardados em memória
+// em window._leadAuth ao abrir o link). Assinante: uid + session_id da sessão.
+// Nunca lança: retorna { ok:false, motivo? } em falha de rede ou resposta de erro.
+async function _chamarApp(acao, extra = {}) {
+  try {
+    let cred = null;
+    if (window._leadAuth) {
+      cred = { ...window._leadAuth };
+    } else {
+      const sess = JSON.parse(localStorage.getItem('rs_pwa_session') || '{}');
+      const session_id = sessionStorage.getItem('rs_tab_session_id') || sess.session_id;
+      if (sess.uid && session_id) cred = { uid: sess.uid, session_id };
+    }
+    if (!cred) return { ok: false, motivo: 'identificacao_ausente' };
+    const resp = await fetch('/api/pagamentoMP?acao=' + encodeURIComponent(acao), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...cred, ...extra }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    return resp.ok ? data : { ok: false, ...data };
+  } catch (e) {
+    return { ok: false, motivo: 'rede' };
+  }
+}
+
 async function renderReactions(nid, uid) {
   const wrap = document.getElementById('reactions-wrap');
   if (!wrap) return;
@@ -1294,19 +1320,15 @@ async function renderReactions(nid, uid) {
       setTimeout(() => { if (fb) fb.textContent = ''; }, 2500);
     }
 
-    // Persiste no Firestore com increment atômico (evita race condition)
+    // Persiste no servidor (voto anterior e contadores são controlados lá)
     try {
-      const upd = {};
-      if (anterior === key) {
-        // Desvoto
-        upd[`reactions.${key}`] = firebase.firestore.FieldValue.increment(-1);
-      } else {
-        // Voto novo
-        upd[`reactions.${key}`] = firebase.firestore.FieldValue.increment(1);
-        // Remove voto anterior se existia
-        if (anterior) upd[`reactions.${anterior}`] = firebase.firestore.FieldValue.increment(-1);
+      const r = await _chamarApp('app-reagir', { newsletterId, chave: key });
+      if (r?.ok) {
+        // Sincroniza com a decisão do servidor (autoridade do voto)
+        if (r.minha) localStorage.setItem(lsKey, r.minha); else localStorage.removeItem(lsKey);
+        minha = r.minha || null;
+        pintar();
       }
-      await db.collection('newsletters').doc(newsletterId).update(upd);
     } catch (e) { /* não fatal */ }
   };
 }
@@ -1516,13 +1538,8 @@ async function _marcarLinksVisualizados() {
     const ctx = window._radarUser;
     if (!ctx?.uid || !ctx.assinaturaId) return;
 
-    const assinRef = db.collection('usuarios')
-      .doc(ctx.uid)
-      .collection('assinaturas')
-      .doc(ctx.assinaturaId);
-
-    // Atualiza flag diretamente na raiz
-    await assinRef.update({ links_grupos_ativos: true });
+    // assinaturaId é resolvido no servidor a partir da sessão
+    await _chamarApp('app-grupos-ativos');
   } catch (err) {
     console.warn('[verNL] Falha ao marcar links como visualizados:', err);
   }
@@ -2571,66 +2588,41 @@ async function VerNewsletterComToken() {
         console.warn('[verNL] Erro no bootstrap de sessão (não fatal):', e.message);
       }
     } else {
-      // ── Lead: Supabase (leads_envios) ─────────────────────────────────────
-      // env = id numérico do registro em leads_envios
-      // Usa anon key — a policy "le_select_by_token" permite SELECT onde token IS NOT NULL
-      const { data: leRow, error: leErr } = await window.supabase
-        .from('leads_envios')
-        .select('*')
-        .eq('id', env)
-        .eq('lead_id', uid)
-        .maybeSingle();
+      // ── Lead: token, validade e contagem de acessos validados no SERVIDOR ──
+      // (app-registrar-acesso é a autoridade; credenciais ficam só em memória)
+      window._leadAuth = { uid, env, token };
+      const _ra = await _chamarApp('app-registrar-acesso');
 
-      if (leErr || !leRow) {
-        mostrarErro('Envio não encontrado.',
-          'O link pode ter expirado. <a href="/assinatura.html">Assine agora</a>.');
+      if (!_ra?.ok) {
+        const _mot = _ra?.motivo;
+        if (_mot === 'expirado') {
+          mostrarErro('Este link expirou.',
+            '<a href="/assinatura.html">Assine agora</a> para continuar tendo acesso.');
+        } else if (_mot === 'compartilhamento') {
+          mostrarErro('<strong>Conteúdo exclusivo.</strong>',
+            'Identificamos múltiplos acessos. ' +
+            '<a href="/assinatura.html">Assine agora</a> para continuar tendo acesso.');
+        } else if (_mot === 'token_invalido') {
+          mostrarErro('Acesso negado.', 'Token inválido.');
+        } else if (_mot === 'envio_nao_encontrado' || _mot === 'link_invalido') {
+          mostrarErro('Envio não encontrado.',
+            'O link pode ter expirado. <a href="/assinatura.html">Assine agora</a>.');
+        } else {
+          mostrarErro('Não foi possível validar o acesso.',
+            'Verifique sua conexão e tente novamente.');
+        }
         return;
       }
 
-      // Validar token
-      if (!leRow.token_acesso || leRow.token_acesso !== token) {
-        mostrarErro('Acesso negado.', 'Token inválido.'); return;
-      }
-
-      // Validar expiração
-      if (leRow.expira_em && new Date() > new Date(leRow.expira_em)) {
-        mostrarErro('Este link expirou.',
-          '<a href="/assinatura.html">Assine agora</a> para continuar tendo acesso.');
-        return;
-      }
-
-      // Atualizar metadados (fire & forget) — anon pode UPDATE via policy le_update_acesso
-      const novoTotal = (leRow.acessos_totais || 0) + 1;
-      window.supabase
-        .from('leads_envios')
-        .update({ ultimo_acesso: new Date().toISOString(), acessos_totais: novoTotal })
-        .eq('id', env)
-        .then(() => { })
-        .catch(() => { });
-
-      // Verificar compartilhamento excessivo (não se aplica a acessos trial —
-      // é esperado que um lead explorando o app recarregue/navegue bastante)
-      if (leRow.origem !== 'trial' && novoTotal > 5) {
-        window.supabase
-          .from('leads_envios')
-          .update({ sinalizacao_compartilhamento: true })
-          .eq('id', env)
-          .then(() => { }).catch(() => { });
-        mostrarErro('<strong>Conteúdo exclusivo.</strong>',
-          'Identificamos múltiplos acessos. ' +
-          '<a href="/assinatura.html">Assine agora</a> para continuar tendo acesso.');
-        return;
-      }
-
-      leadEnvioNid = leRow.newsletter_id || null;
+      leadEnvioNid = _ra.newsletterId || null;
 
       // Normaliza para o mesmo formato usado no restante do fluxo.
       // criado_em é a data de envio real — usada para calcular a janela de acesso pro temporário.
       envio = {
-        token_acesso: leRow.token_acesso,
-        expira_em: leRow.expira_em,
-        acessos_totais: novoTotal,
-        criado_em: leRow.criado_em || leRow.data_envio || null,
+        token_acesso: token,
+        expira_em: _ra.expiraEm,
+        acessos_totais: _ra.acessosTotais,
+        criado_em: _ra.criadoEm,
       };
     }
 
@@ -3489,20 +3481,10 @@ async function enviarFeedback(nid) {
 
   if (btn) { btn.disabled = true; btn.textContent = 'Enviando…'; }
 
-  const ctx = _getCtx();
-
   try {
-    await db.collection('newsletters').doc(nid)
-      .collection('feedbacks').add({
-        texto,
-        segmento: ctx?.segmento || 'desconhecido',
-        plano: ctx?.plano_slug || ctx?.plano || null,
-        data: firebase.firestore.Timestamp.now(),
-        email: ctx?.email || null,
-        respondido: false,
-        usuario_id: ctx?._uid || ctx?.uid || null,
-        nome: ctx?.nome || null,
-      });
+    // Identidade (segmento, plano, e-mail, nome) é resolvida no servidor
+    const r = await _chamarApp('app-feedback', { newsletterId: nid, texto });
+    if (!r?.ok) throw new Error(r?.message || 'falha ao enviar feedback');
 
     // Marcar como enviado
     localStorage.setItem(`rs_fb_${nid}`, '1');
