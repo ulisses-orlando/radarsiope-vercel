@@ -151,56 +151,57 @@ function _renderizarCardConvite(nid, uid) {
 }
 
 function _renderizarCardConcluido(nid, uid) {
-    const app = document.getElementById('rs-app');
-    if (!app) return;
-    _removerCardQuiz();
-
-    // 🔧 CORREÇÃO: Validação defensiva para garantir que seja array
-    const tentativas = Array.isArray(_historico?.tentativas) ? _historico.tentativas : [];
-    const tentativas_total = _historico?.tentativas_total || 0;
-    const tentativas_max = _historico?.tentativas_max || _config?.tentativas_max || 3;
-
-    const melhor    = tentativas.reduce((m, t) => Math.max(m, t.pontuacao), 0);
-    const aprovado  = tentativas.some(t => t.aprovado);
-    const podeReiniciar = tentativas_total < tentativas_max;
-
-    const card = document.createElement('div');
-    card.id = 'rs-quiz-cta-card';
-    card.className = 'rs-quiz-cta-card rs-quiz-cta-card--concluido';
-    card.innerHTML = `
-        <div class="rs-quiz-cta-icon">${aprovado ? '🏆' : '📚'}</div>
-        <div class="rs-quiz-cta-content">
-            <h3>Quiz respondido</h3>
-            <p>
-               Melhor pontuação: <strong>${melhor}%</strong>
-                &nbsp;· &nbsp;
-                <span class="rs-quiz-badge-status ${aprovado ? 'aprovado' : 'reprovado'}">
-                   ${aprovado ? 'Aprovado' : 'Não aprovado'}
-                </span>
-            </p>
-            <span class="rs-quiz-info">
-               ${tentativas_total} de ${tentativas_max} tentativa${tentativas_max > 1 ? 's' : ''} usada${tentativas_total > 1 ? 's' : ''}
-            </span>
-        </div>
-        <div class="rs-quiz-cta-acoes">
-            <button id="rs-quiz-btn-historico" type="button" class="rs-quiz-btn-sec">Ver resultados</button>
-           ${podeReiniciar
-               ? `<button id="rs-quiz-btn-reiniciar" type="button" class="rs-quiz-btn-pri">Tentar novamente →</button>`
-               : ''}
-        </div>
-    `;
-
-    const ctaWrap = document.getElementById('rs-cta-wrap');
-    ctaWrap ? app.insertBefore(card, ctaWrap) : app.appendChild(card);
-
-    document.getElementById('rs-quiz-btn-historico').addEventListener('click', () => {
-        _abrirModalHistorico();
-    });
-    if (podeReiniciar) {
-        document.getElementById('rs-quiz-btn-reiniciar').addEventListener('click', () => {
-            _abrirQuizModal(nid, uid);
-        });
-    }
+  const app = document.getElementById('rs-app');
+  if (!app) return;
+  _removerCardQuiz();
+  
+  // 🔧 CORREÇÃO: Validação defensiva para garantir que seja array
+  const tentativas = Array.isArray(_historico?.tentativas) ? _historico.tentativas : [];
+  const tentativas_total = _historico?.tentativas_total || 0;
+  const tentativas_max = _historico?.tentativas_max || _config?.tentativas_max || 3;
+  
+  // 🔧 CORREÇÃO: Considerar apenas tentativas finalizadas (mesma regra do backend)
+  // Tentativas abandonadas não competem pela "melhor pontuação" nem por "aprovado"
+  const tentativasFinalizadas = tentativas.filter(t => t.status === 'finalizada');
+  const melhor = tentativasFinalizadas.reduce((m, t) => Math.max(m, t.pontuacao ?? 0), 0);
+  const aprovado = tentativasFinalizadas.some(t => t.aprovado);
+  
+  const podeReiniciar = tentativas_total < tentativas_max;
+  const card = document.createElement('div');
+  card.id = 'rs-quiz-cta-card';
+  card.className = 'rs-quiz-cta-card rs-quiz-cta-card--concluido';
+  card.innerHTML = `
+      <div class="rs-quiz-cta-icon">${aprovado ? '🏆' : '📚'}</div>
+      <div class="rs-quiz-cta-content">
+          <h3>Quiz respondido</h3>
+          <p>
+             Melhor pontuação: <strong>${melhor}%</strong>
+              &nbsp;· &nbsp;
+              <span class="rs-quiz-badge-status ${aprovado ? 'aprovado' : 'reprovado'}">
+                 ${aprovado ? 'Aprovado' : 'Não aprovado'}
+              </span>
+          </p>
+          <span class="rs-quiz-info">
+             ${tentativas_total} de ${tentativas_max} tentativa${tentativas_max > 1 ? 's' : ''} usada${tentativas_total > 1 ? 's' : ''}
+          </span>
+      </div>
+      <div class="rs-quiz-cta-acoes">
+          <button id="rs-quiz-btn-historico" type="button" class="rs-quiz-btn-sec">Ver resultados</button>
+         ${podeReiniciar
+             ? `<button id="rs-quiz-btn-reiniciar" type="button" class="rs-quiz-btn-pri">Tentar novamente →</button>`
+             : ''}
+      </div>
+  `;
+  const ctaWrap = document.getElementById('rs-cta-wrap');
+  ctaWrap ? app.insertBefore(card, ctaWrap) : app.appendChild(card);
+  document.getElementById('rs-quiz-btn-historico').addEventListener('click', () => {
+      _abrirModalHistorico();
+  });
+  if (podeReiniciar) {
+      document.getElementById('rs-quiz-btn-reiniciar').addEventListener('click', () => {
+          _abrirQuizModal(nid, uid);
+      });
+  }
 }
 
 // ────────────────────────────────────────────────────────────────────────
