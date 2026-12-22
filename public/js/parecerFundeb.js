@@ -18,6 +18,8 @@ Ponto de entrada público: window._abrirParecerFundeb()
       etapa: 0,
       municipio: null,
       exercicio: EXERCICIO_ATUAL,
+      bimestreAlvo: 6,
+      existentesNoAno: [],
       versaoAnterior: null,
       pdfFile: null,
       pdfNome: null,
@@ -47,7 +49,7 @@ Ponto de entrada público: window._abrirParecerFundeb()
     };
   }
 
-  async function _abrirParecerFundebWizard(cod, nome, uf) {
+  async function _abrirParecerFundebWizard(cod, nome, uf, bimestre) {
     const user = window._radarUser;
     if (!user?.uid) { _msg('Faça login para acessar o Parecer Fundeb.'); return; }
     _st = _estadoInicial();
@@ -56,6 +58,7 @@ Ponto de entrada público: window._abrirParecerFundeb()
       nome: nome || user.municipio,
       uf: uf || user.cod_uf,
     };
+    _st.bimestreAlvo = (bimestre >= 1 && bimestre <= 6) ? Number(bimestre) : 6;
     if (!_st.municipio.cod) { _msg('Município não identificado.'); return; }
     _criarOverlay();
     _render();
@@ -101,6 +104,33 @@ Ponto de entrada público: window._abrirParecerFundeb()
     }
   }
 
+  function _seletorBimestreHTML() {
+    const exist = new Set(_st.existentesNoAno || []);
+    return `
+      <div class="pf-campo" style="max-width:260px">
+        <label class="pf-label">Bimestre de referência</label>
+        <select id="pf-bimestre-alvo" class="pf-input">
+          ${[1, 2, 3, 4, 5, 6].map(b => {
+            const label = b === 6 ? '6º bimestre (anual)' : `${b}º bimestre (parcial)`;
+            const sufixo = exist.has(b) ? ' • já gerado' : '';
+            return `<option value="${b}" ${_st.bimestreAlvo === b ? 'selected' : ''}>${label}${sufixo}</option>`;
+          }).join('')}
+        </select>
+      </div>`;
+  }
+
+  function _bindSeletorBimestre() {
+    document.getElementById('pf-bimestre-alvo')?.addEventListener('change', async e => {
+      _st.bimestreAlvo = parseInt(e.target.value, 10);
+      _st.pareceerExistente = null;
+      _st.dadosExtraidos = null;
+      _st.checksumOk = null;
+      _st.forcarContinuar = false;
+      if (_st.etapa === 0) await _carregarStatus();
+      else _render();
+    });
+  }
+
   function _renderStepper() {
     const el = document.getElementById('pf-stepper');
     if (!el) return;
@@ -117,15 +147,17 @@ Ponto de entrada público: window._abrirParecerFundeb()
 
   function _telaStatus() {
     if (_st.carregandoStatus) {
-      return `<div class="pf-loading">⏳ Verificando parecer do exercício ${_st.exercicio}…</div>`;
+      return `<div class="pf-loading">⏳ Verificando parecer ${_st.exercicio} · ${_st.bimestreAlvo}º bimestre…</div>`;
     }
+    const sel = _seletorBimestreHTML();
     if (_st.pareceerExistente) {
       const p = _st.pareceerExistente;
       return `
         <div class="pf-status-card">
           <div class="pf-status-icone">📄</div>
-          <div class="pf-status-titulo">Parecer ${_st.exercicio} já gerado</div>
+          <div class="pf-status-titulo">Parecer ${_st.exercicio} · ${_st.bimestreAlvo}º bimestre já gerado</div>
           <div class="pf-status-sub">Versão ${p.versao} · gerado em ${_fmtData(p.atualizado_em)}</div>
+          <div style="margin:12px auto 0;display:flex;justify-content:center">${sel}</div>
           <div class="pf-status-acoes">
             <button id="pf-ver" class="pf-btn pf-btn-secundario">Ver parecer</button>
             <button id="pf-enviar-email-status" class="pf-btn pf-btn-secundario">📧 Enviar por e-mail</button>
@@ -136,8 +168,9 @@ Ponto de entrada público: window._abrirParecerFundeb()
     return `
       <div class="pf-status-card">
         <div class="pf-status-icone">⚖️</div>
-        <div class="pf-status-titulo">Nenhum parecer gerado para ${_st.exercicio}</div>
-        <div class="pf-status-sub">Gere o parecer anual do CACS a partir do demonstrativo do SIOPE.</div>
+        <div class="pf-status-titulo">Nenhum parecer gerado para ${_st.exercicio} · ${_st.bimestreAlvo}º bimestre</div>
+        <div class="pf-status-sub">Gere o parecer do CACS a partir do demonstrativo do SIOPE.</div>
+        <div style="margin:12px auto 0;display:flex;justify-content:center">${sel}</div>
         <div class="pf-status-acoes">
           <button id="pf-gerar" class="pf-btn pf-btn-primario">Gerar Parecer</button>
         </div>
@@ -169,6 +202,7 @@ Ponto de entrada público: window._abrirParecerFundeb()
       if (_st.pareceerExistente?.url_download) window.open(_st.pareceerExistente.url_download, '_self');
     });
     document.getElementById('pf-enviar-email-status')?.addEventListener('click', _abrirModalEnvioEmail);
+    _bindSeletorBimestre();
   }
 
   function _abrirModalEnvioEmail() {
@@ -319,12 +353,15 @@ Ponto de entrada público: window._abrirParecerFundeb()
 
   function _telaUpload() {
     const urlSiope = 'https://www.fnde.gov.br/siope/demonstrativoFundebMunicipal.do';
+    const ehAnual = _st.bimestreAlvo === 6;
     return `
       <div class="pf-etapa">
         <h3 class="pf-etapa-titulo">Envie o demonstrativo do Fundeb</h3>
+        ${_seletorBimestreHTML()}
         <div class="pf-info-box">
           📌 Baixe o PDF no <a href="${urlSiope}" target="_blank" rel="noopener">portal do SIOPE</a>,
-          selecionando o <strong>6º bimestre de ${_st.exercicio}</strong> (dados acumulados do exercício).
+          selecionando o <strong>${_st.bimestreAlvo}º bimestre de ${_st.exercicio}</strong>
+          ${ehAnual ? '(dados acumulados do exercício)' : '(dados parciais até este bimestre)'}.
         </div>
         <div id="pf-dropzone" class="pf-dropzone">
           <input type="file" id="pf-input-pdf" accept="application/pdf" style="display:none">
@@ -379,6 +416,7 @@ Ponto de entrada público: window._abrirParecerFundeb()
       _st.etapa = 2;
       _render();
     });
+    _bindSeletorBimestre
   }
 
   async function _processarUpload(file) {
@@ -394,17 +432,20 @@ Ponto de entrada público: window._abrirParecerFundeb()
       _st.dadosExtraidos = resp.dados_extraidos;
       _st.avisos = resp.dados_extraidos?.avisos || [];
       _st.checksumOk = resp.dados_extraidos?.checksum_ok;
-      const bimestre = resp.dados_extraidos?.bimestre_pdf;
+      const bimestrePdf = resp.dados_extraidos?.bimestre_pdf;
       let avisoBimestre = '';
-      if (bimestre && bimestre !== 6) {
+
+      if (bimestrePdf && _st.bimestreAlvo && bimestrePdf !== _st.bimestreAlvo) {
         avisoBimestre = `
           <div class="pf-aviso pf-aviso-amarelo">
-            ⚠️ Este é o ${bimestre}º bimestre — os dados podem estar incompletos para o exercício ${_st.exercicio}.
+            ⚠️ O PDF enviado é do <strong>${bimestrePdf}º bimestre</strong>, mas você está gerando o parecer do
+            <strong>${_st.bimestreAlvo}º bimestre</strong>.
             <label class="pf-checkbox-inline">
-              <input type="checkbox" id="pf-forcar-continuar"> Desejo continuar mesmo assim
+              <input type="checkbox" id="pf-forcar-continuar"> Confirmo que quero usar este PDF mesmo assim
             </label>
           </div>`;
       }
+
       if (_st.checksumOk) {
         resultadoEl.innerHTML = `
           <div class="pf-aviso pf-aviso-verde">✅ PDF lido com sucesso — os totais conferem.</div>
@@ -419,9 +460,11 @@ Ponto de entrada público: window._abrirParecerFundeb()
           </div>`;
         document.getElementById('pf-continuar').disabled = true;
       }
+
       document.getElementById('pf-forcar-continuar')?.addEventListener('change', e => {
         _st.forcarContinuar = e.target.checked;
         document.getElementById('pf-continuar').disabled = !e.target.checked;
+        if (e.target.checked && bimestrePdf) _st.bimestreAlvo = bimestrePdf;
       });
     } catch (err) {
       console.error('[ParecerFundeb] Erro no upload:', err);
@@ -443,7 +486,7 @@ Ponto de entrada público: window._abrirParecerFundeb()
     const d = _st.dadosExtraidos || {};
     const conc = d.conciliacao_bancaria || {};
     const limites = d.limites || _limitesPadrao();
-    const bimestre = d.bimestre_referencia || d.bimestre_pdf || 6;
+    const bimestre = d.bimestre_referencia || _st.bimestreAlvo || d.bimestre_pdf || 6;
     const camposConciliacao = [
       { key: 'saldo_inicial', label: 'Disponibilidade financeira inicial' },
       { key: 'ingressos', label: '(+) Ingresso de recursos até o bimestre' },
@@ -587,6 +630,7 @@ Ponto de entrada público: window._abrirParecerFundeb()
     document.getElementById('pf-manual-bimestre').addEventListener('change', e => {
       if (!_st.dadosExtraidos) _st.dadosExtraidos = {};
       _st.dadosExtraidos.bimestre_referencia = parseInt(e.target.value, 10);
+      _st.bimestreAlvo = _st.dadosExtraidos.bimestre_referencia;
     });
 
     document.getElementById('pf-voltar').addEventListener('click', () => {
@@ -990,75 +1034,78 @@ Ponto de entrada público: window._abrirParecerFundeb()
       </div>`).join('');
     const linhasAssinaturas = [{ nome: f.presidenteNome, papel: 'Presidente do CACS' }, ...f.membros.map(mb => ({ nome: mb.nome, papel: mb.cargo || 'Membro do CACS' }))]
       .map(s => `<div class="sign-slot"><div class="sign-line"></div><div class="sign-name">${_esc(s.nome)}</div><div class="sign-role">${_esc(s.papel)}</div></div>`).join('');
-    const bimestre = _st.dadosExtraidos?.bimestre_pdf || _st.dadosExtraidos?.bimestre_referencia || 6;
+    const bimestre = _st.bimestreAlvo || _st.dadosExtraidos?.bimestre_pdf || _st.dadosExtraidos?.bimestre_referencia || 6;
+    const ehAnual = bimestre === 6;
+    const labelEscopo = ehAnual ? 'Anual (6º bimestre)' : `${bimestre}º Bimestre (parcial)`;
     const textoFonteDados = _st.modoEntrada === 'manual'
-      ? `Os dados deste parecer foram <strong>informados manualmente</strong> pelo responsável pelo preenchimento, com base no <strong>Quadro Demonstrativo das Receitas e Despesas com o Fundeb</strong> (SIOPE/FNDE), ${bimestre}º bimestre/${_st.exercicio}.`
-      : `Os dados deste parecer foram extraídos do <strong>Quadro Demonstrativo das Receitas e Despesas com o Fundeb</strong>, emitido pelo SIOPE/FNDE, arquivo <strong>${_esc(_st.pdfNome || '')}</strong>, anexado pelo gestor em ${dataGeracao}.`;
+      ? `Os dados deste parecer foram <strong>informados manualmente</strong> pelo responsável pelo preenchimento, com base no <strong>Quadro Demonstrativo das Receitas e Despesas com o Fundeb</strong> (SIOPE/FNDE), ${bimestre}º bimestre/${_st.exercicio}${ehAnual ? '' : ' — dados parciais'}.`
+      : `Os dados deste parecer foram extraídos do <strong>Quadro Demonstrativo das Receitas e Despesas com o Fundeb</strong>, emitido pelo SIOPE/FNDE (${bimestre}º bimestre/${_st.exercicio}${ehAnual ? '' : ' — dados parciais'}), arquivo <strong>${_esc(_st.pdfNome || '')}</strong>, anexado pelo gestor em ${dataGeracao}.`;
     return `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700&display=swap">
-<style>${_cssParecerFinal()}</style></head><body>
-<div class="pagina">
-  <div class="cabecalho">
-    <div class="cabecalho-logo">
-      <div class="logo-icone"><img src="/icons/icon-192x192-transparent.png" alt="Radar SIOPE" onerror="this.style.display='none'"></div>
-      <div class="logo-texto"><div class="marca">Radar SIOPE</div><div class="sub">radarsiope.com.br</div></div>
-    </div>
-    <div class="cabecalho-direita">
-      <button class="btn-imprimir" onclick="window.print()">🖨️ Imprimir / PDF</button>
-      <div class="cabecalho-titulo">PARECER DO CACS FUNDEB ${_st.exercicio}</div>
-      <div class="cabecalho-data">Gerado em: ${dataGeracao}</div>
-    </div>
-  </div>
-  <div class="faixa-mun">
-    <div class="faixa-mun-esq"><div class="faixa-mun-nome">${_esc(m.nome)} / ${_esc(m.uf)}</div><div class="faixa-mun-cod">Base: ${bimestre}º Bimestre/${_st.exercicio} (SIOPE)</div></div>
-    <div class="faixa-mun-dir"><div class="faixa-mun-asin">Exercício ${_st.exercicio}</div><div class="faixa-mun-plano">Conselho de Acompanhamento e Controle Social do Fundeb</div></div>
-  </div>
-  <div class="title-block">
-    <div class="title-eyebrow">Análise das contas do Fundeb</div>
-    <h1 class="title-main">Parecer sobre a Execução dos Recursos do Fundeb</h1>
-    <p class="title-sub">Exercício <strong>${_st.exercicio}</strong> · Município de <strong>${_esc(m.nome)} — ${_esc(m.uf)}</strong></p>
-  </div>
-  <div class="corpo">
-    <div class="secao"><div class="secao-titulo"><span class="secao-num">01</span> Identificação</div>
-      <div class="grid-2">
-        <div class="field"><span class="field-label">Município</span><span class="field-value">${_esc(m.nome)} — ${_esc(m.uf)}</span></div>
-        <div class="field"><span class="field-label">Exercício de referência</span><span class="field-value">${_st.exercicio}</span></div>
-        <div class="field"><span class="field-label">Presidente do CACS</span><span class="field-value">${_esc(f.presidenteNome)}</span></div>
-        <div class="field"><span class="field-label">E-mail do presidente</span><span class="field-value">${_esc(f.presidenteEmail)}</span></div>
+      <link rel="preconnect" href="https://fonts.googleapis.com">
+      <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700&display=swap">
+      <style>${_cssParecerFinal()}</style></head><body>
+      <div class="pagina">
+        <div class="cabecalho">
+          <div class="cabecalho-logo">
+            <div class="logo-icone"><img src="/icons/icon-192x192-transparent.png" alt="Radar SIOPE" onerror="this.style.display='none'"></div>
+            <div class="logo-texto"><div class="marca">Radar SIOPE</div><div class="sub">radarsiope.com.br</div></div>
+          </div>
+          <div class="cabecalho-direita">
+            <button class="btn-imprimir" onclick="window.print()">🖨️ Imprimir / PDF</button>
+            <div class="cabecalho-titulo">PARECER DO CACS FUNDEB ${_st.exercicio}${ehAnual ? '' : ` — ${bimestre}º BIM`}</div>
+            <div class="cabecalho-data">Gerado em: ${dataGeracao}</div>
+          </div>
+        </div>
+        <div class="faixa-mun">
+          <div class="faixa-mun-esq"><div class="faixa-mun-nome">${_esc(m.nome)} / ${_esc(m.uf)}</div>
+          <div class="faixa-mun-cod">Base: ${bimestre}º Bimestre/${_st.exercicio} — ${labelEscopo} (SIOPE)</div>
+          <div class="faixa-mun-dir"><div class="faixa-mun-asin">Exercício ${_st.exercicio}</div><div class="faixa-mun-plano">Conselho de Acompanhamento e Controle Social do Fundeb</div></div>
+        </div>
+        <div class="title-block">
+          <div class="title-eyebrow">Análise das contas do Fundeb</div>
+          <h1 class="title-main">Parecer sobre a Execução dos Recursos do Fundeb${ehAnual ? '' : ` — ${bimestre}º Bimestre`}</h1>
+          <p class="title-sub">Exercício <strong>${_st.exercicio}</strong> · Município de <strong>${_esc(m.nome)} — ${_esc(m.uf)}</strong></p>
+        </div>
+        <div class="corpo">
+          <div class="secao"><div class="secao-titulo"><span class="secao-num">01</span> Identificação</div>
+            <div class="grid-2">
+              <div class="field"><span class="field-label">Município</span><span class="field-value">${_esc(m.nome)} — ${_esc(m.uf)}</span></div>
+              <div class="field"><span class="field-label">Exercício de referência</span><span class="field-value">${_st.exercicio}</span></div>
+              <div class="field"><span class="field-label">Presidente do CACS</span><span class="field-value">${_esc(f.presidenteNome)}</span></div>
+              <div class="field"><span class="field-label">E-mail do presidente</span><span class="field-value">${_esc(f.presidenteEmail)}</span></div>
+            </div>
+          </div>
+          <div class="secao"><div class="secao-titulo"><span class="secao-num">02</span> Fonte dos dados</div>
+            <div class="source-note"><span>📄</span><span>${textoFonteDados}</span></div>
+          </div>
+          <div class="secao"><div class="secao-titulo"><span class="secao-num">03</span> Análise dos limites obrigatórios</div>${linhasLimites}</div>
+          <div class="secao"><div class="secao-titulo"><span class="secao-num">04</span> Disponibilidade financeira e conciliação bancária</div>
+            <table class="conc">
+              <tr><td>Disponibilidade financeira inicial</td><td>${_moeda(conc.saldo_inicial)}</td></tr>
+              <tr><td>(+) Ingresso de recursos até o bimestre</td><td>${_moeda(conc.ingressos)}</td></tr>
+              <tr><td>(−) Pagamentos efetuados até o bimestre</td><td>${_moeda(conc.pagamentos)}</td></tr>
+              <tr><td>(+) Ajustes positivos</td><td>${_moeda(conc.ajustes_positivos)}</td></tr>
+              <tr><td>(−) Ajustes negativos</td><td>${_moeda(conc.ajustes_negativos)}</td></tr>
+              <tr class="total"><td>Saldo financeiro conciliado</td><td>${_moeda(conc.saldo_conciliado)}</td></tr>
+            </table>
+          </div>
+          <div class="secao"><div class="secao-titulo"><span class="secao-num">05</span> Pontos de atenção</div><ul class="alert-list">${linhasAlertas}</ul></div>
+          <div class="secao"><div class="secao-titulo"><span class="secao-num">06</span> Checklist de verificação documental</div>
+            <div class="source-note" style="margin-bottom:8px;"><span>ℹ️</span><span>Os valores acima têm origem em <strong>dados autodeclarados pelo município ao SIOPE</strong>. O CACS confirmou os itens abaixo contra os documentos primários.</span></div>
+            <div class="checklist">${linhasChecklist}</div>
+          </div>
+          <div class="secao"><div class="secao-titulo"><span class="secao-num">07</span> Conclusão do parecer</div>
+            <div class="conclusao-selo" style="background:${corSelo};color:${fgSelo}">${labelSelo}</div>
+            <p class="conclusao-texto">${_esc(f.conclusaoTexto).replace(/\n/g, '<br>')}</p>
+          </div>
+          <div class="secao"><div class="secao-titulo"><span class="secao-num">08</span> Assinaturas</div><div class="sign-grid">${linhasAssinaturas}</div></div>
+        </div>
+        <div class="rodape">
+          <div class="rodape-aviso"><strong>⚠️ Nota:</strong> os dados constantes neste parecer têm por base as informações declaradas pelo município ao SIOPE, de responsabilidade do Poder Executivo local. O CACS, a seu critério, poderá solicitar documentos contábeis, orçamentários e financeiros complementares que julgar necessários para a análise das contas do Fundeb. Este documento não substitui a fiscalização exercida pelo Conselho nem pelos órgãos de controle externo.</div>
+          <div class="rodape-verif"><div class="rodape-url">radarsiope.com.br</div><div class="cod">ID: ${_hashVerif(m.cod, _st.exercicio, _st.bimestreAlvo)}</div></div>
+        </div>
       </div>
-    </div>
-    <div class="secao"><div class="secao-titulo"><span class="secao-num">02</span> Fonte dos dados</div>
-      <div class="source-note"><span>📄</span><span>${textoFonteDados}</span></div>
-    </div>
-    <div class="secao"><div class="secao-titulo"><span class="secao-num">03</span> Análise dos limites obrigatórios</div>${linhasLimites}</div>
-    <div class="secao"><div class="secao-titulo"><span class="secao-num">04</span> Disponibilidade financeira e conciliação bancária</div>
-      <table class="conc">
-        <tr><td>Disponibilidade financeira inicial</td><td>${_moeda(conc.saldo_inicial)}</td></tr>
-        <tr><td>(+) Ingresso de recursos até o bimestre</td><td>${_moeda(conc.ingressos)}</td></tr>
-        <tr><td>(−) Pagamentos efetuados até o bimestre</td><td>${_moeda(conc.pagamentos)}</td></tr>
-        <tr><td>(+) Ajustes positivos</td><td>${_moeda(conc.ajustes_positivos)}</td></tr>
-        <tr><td>(−) Ajustes negativos</td><td>${_moeda(conc.ajustes_negativos)}</td></tr>
-        <tr class="total"><td>Saldo financeiro conciliado</td><td>${_moeda(conc.saldo_conciliado)}</td></tr>
-      </table>
-    </div>
-    <div class="secao"><div class="secao-titulo"><span class="secao-num">05</span> Pontos de atenção</div><ul class="alert-list">${linhasAlertas}</ul></div>
-    <div class="secao"><div class="secao-titulo"><span class="secao-num">06</span> Checklist de verificação documental</div>
-      <div class="source-note" style="margin-bottom:8px;"><span>ℹ️</span><span>Os valores acima têm origem em <strong>dados autodeclarados pelo município ao SIOPE</strong>. O CACS confirmou os itens abaixo contra os documentos primários.</span></div>
-      <div class="checklist">${linhasChecklist}</div>
-    </div>
-    <div class="secao"><div class="secao-titulo"><span class="secao-num">07</span> Conclusão do parecer</div>
-      <div class="conclusao-selo" style="background:${corSelo};color:${fgSelo}">${labelSelo}</div>
-      <p class="conclusao-texto">${_esc(f.conclusaoTexto).replace(/\n/g, '<br>')}</p>
-    </div>
-    <div class="secao"><div class="secao-titulo"><span class="secao-num">08</span> Assinaturas</div><div class="sign-grid">${linhasAssinaturas}</div></div>
-  </div>
-  <div class="rodape">
-    <div class="rodape-aviso"><strong>⚠️ Nota:</strong> os dados constantes neste parecer têm por base as informações declaradas pelo município ao SIOPE, de responsabilidade do Poder Executivo local. O CACS, a seu critério, poderá solicitar documentos contábeis, orçamentários e financeiros complementares que julgar necessários para a análise das contas do Fundeb. Este documento não substitui a fiscalização exercida pelo Conselho nem pelos órgãos de controle externo.</div>
-    <div class="rodape-verif"><div class="rodape-url">radarsiope.com.br</div><div class="cod">ID: ${_hashVerif(m.cod, _st.exercicio)}</div></div>
-  </div>
-</div>
-</body></html>`;
+      </body></html>`;
   }
 
   function _cssParecerFinal() {
@@ -1146,10 +1193,12 @@ Ponto de entrada público: window._abrirParecerFundeb()
       cod_municipio: _st.municipio.cod,
       uf: _st.municipio.uf,
       exercicio: _st.exercicio,
+      bimestre: _st.bimestreAlvo,
     });
     const resp = await fetch(`${API}?acao=parecer_fundeb_status&${params}`);
     const dados = await resp.json();
     if (!dados.ok) throw new Error(dados.error || 'Erro ao checar status');
+    _st.existentesNoAno = dados.existentes_no_ano || [];
     return dados.existe ? dados.parecer : null;
   }
 
@@ -1193,6 +1242,7 @@ Ponto de entrada público: window._abrirParecerFundeb()
         uf: _st.municipio.uf,
         municipio_nome: _st.municipio.nome,
         exercicio: _st.exercicio,
+        bimestre: _st.bimestreAlvo,
         pdf_nome: _st.pdfNome,
         dados_extraidos: _st.dadosExtraidos,
         presidente_cacs_nome: _st.form.presidenteNome,
@@ -1291,8 +1341,8 @@ Ponto de entrada público: window._abrirParecerFundeb()
   function _esc(s) {
     return String(s || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[m]);
   }
-  function _hashVerif(cod, exercicio) {
-    const str = `${cod || ''}|${exercicio}|PF`;
+  function _hashVerif(cod, exercicio, bimestre) {
+    const str = `${cod || ''}|${exercicio}|${bimestre || 6}|PF`;
     let h = 0x811c9dc5;
     for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = (h * 0x01000193) >>> 0; }
     return `RS-PF-${h.toString(16).toUpperCase().padStart(8, '0')}`;
