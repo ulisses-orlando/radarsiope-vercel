@@ -275,7 +275,7 @@ async function _parecerFundebFinalizar(req, res) {
   return res.status(200).json({ ok: true, url_download: urlDownload, enviado_email: enviadoEmail, versao: data.versao });
 }
 
-// ── Injeta barra flutuante com botão "✕ Fechar" no topo do HTML do parecer ───
+// ── Injeta barra flutuante com botão "✕" no topo do HTML do parecer ─────────
 function _injetarBarraFechar(html) {
   const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'https://radarsiope.com.br';
   const barra = `
@@ -287,18 +287,17 @@ function _injetarBarraFechar(html) {
       font-family:'Sora','Segoe UI',system-ui,sans-serif;font-size:13px;
       box-shadow:0 2px 8px rgba(0,0,0,.15);
     ">
-      <button onclick="window.print()" style="
-        background:rgba(255,255,255,.2);border:1px solid rgba(255,255,255,.3);
-        color:#fff;padding:6px 12px;border-radius:6px;cursor:pointer;
-        font-size:12px;font-weight:600;font-family:inherit;
-      ">🖨️ Imprimir / PDF</button>
       <span style="font-weight:700;font-size:13px;opacity:.9">Parecer do CACS Fundeb</span>
       <button onclick="
-        try { window.close(); } catch (e) {}
-        setTimeout(function() {
-          if (!window.closed) { window.location.href = '${baseUrl}'; }
-        }, 150);
-      " aria-label="Fechar" title="Fechar" style="
+        if (window.history.length > 1) {
+          window.history.back();
+        } else {
+          try { window.close(); } catch (e) {}
+          setTimeout(function() {
+            if (!window.closed) { window.location.href = '${baseUrl}'; }
+          }, 200);
+        }
+      " aria-label="Voltar ao app" title="Voltar ao app" style="
         background:none;border:none;color:#fff;font-size:22px;cursor:pointer;
         line-height:1;padding:4px 8px;border-radius:6px;
         transition:background .15s;
