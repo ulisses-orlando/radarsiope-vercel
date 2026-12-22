@@ -2587,6 +2587,7 @@ async function VerNewsletterComToken() {
       } catch (e) {
         console.warn('[verNL] Erro no bootstrap de sessão (não fatal):', e.message);
       }
+      await window.garantirAuth();
     } else {
       // ── Lead: token, validade e contagem de acessos validados no SERVIDOR ──
       // (app-registrar-acesso é a autoridade; credenciais ficam só em memória)
@@ -2614,8 +2615,9 @@ async function VerNewsletterComToken() {
         return;
       }
 
+      await window.garantirAuth();
       leadEnvioNid = _ra.newsletterId || null;
-
+      
       // Normaliza para o mesmo formato usado no restante do fluxo.
       // criado_em é a data de envio real — usada para calcular a janela de acesso pro temporário.
       envio = {
