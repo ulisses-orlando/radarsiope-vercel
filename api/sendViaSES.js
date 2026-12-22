@@ -77,6 +77,11 @@ async function _parecerFundebStatus(req, res) {
   if (!uid || !cod_municipio || !uf || !exercicio) {
     return res.status(400).json({ ok: false, error: 'uid, cod_municipio, uf e exercicio são obrigatórios.' });
   }
+  const anoNum = Number(exercicio);
+  const anoAtual = new Date().getFullYear();
+  if (!Number.isInteger(anoNum) || anoNum < 2018 || anoNum > anoAtual) {
+    return res.status(400).json({ ok: false, error: `exercicio inválido (use 2018..${anoAtual}).` });
+  }
   if (![1, 2, 3, 4, 5, 6].includes(bimestre)) {
     return res.status(400).json({ ok: false, error: 'bimestre inválido (1..6).' });
   }
@@ -198,6 +203,11 @@ async function _parecerFundebFinalizar(req, res) {
 
   if (!uid || !cod_municipio || !uf || !municipio_nome || !exercicio || !dados_extraidos || !presidente_cacs_email) {
     return res.status(400).json({ ok: false, error: 'Campos obrigatórios ausentes.' });
+  }
+  const anoNum = Number(exercicio);
+  const anoAtual = new Date().getFullYear();
+  if (!Number.isInteger(anoNum) || anoNum < 2018 || anoNum > anoAtual) {
+    return res.status(400).json({ ok: false, error: `exercicio inválido (use 2018..${anoAtual}).` });
   }
 
   const acesso = await _verificarAcessoParecerFundeb(uid, cod_municipio);
