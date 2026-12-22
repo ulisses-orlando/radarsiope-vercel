@@ -1008,7 +1008,7 @@ Ponto de entrada público: window._abrirParecerFundeb()
 
   function _bindPreview() {
     const iframe = document.getElementById('pf-preview-iframe');
-    iframe.setAttribute('sandbox', 'allow-scripts allow-modals allow-same-origin');
+    iframe.setAttribute('sandbox', 'allow-scripts allow-modals');
     iframe.setAttribute('referrerpolicy', 'no-referrer');
     iframe.style.cssText = 'width:100%;height:100%;border:none;display:block;background:#fff;';
     iframe.setAttribute('srcdoc', _montarHTMLParecer());
@@ -1112,9 +1112,14 @@ Ponto de entrada público: window._abrirParecerFundeb()
           </div>
         </div>
         <div class="faixa-mun">
-          <div class="faixa-mun-esq"><div class="faixa-mun-nome">${_esc(m.nome)} / ${_esc(m.uf)}</div>
-          <div class="faixa-mun-cod">Base: ${bimestre}º Bimestre/${_st.exercicio} — ${labelEscopo} (SIOPE)</div>
-          <div class="faixa-mun-dir"><div class="faixa-mun-asin">Exercício ${_st.exercicio}</div><div class="faixa-mun-plano">Conselho de Acompanhamento e Controle Social do Fundeb</div></div>
+          <div class="faixa-mun-esq">
+            <div class="faixa-mun-nome">${_esc(m.nome)} / ${_esc(m.uf)}</div>
+            <div class="faixa-mun-cod">Base: ${bimestre}º Bimestre/${_st.exercicio} — ${labelEscopo} (SIOPE)</div>
+          </div>
+          <div class="faixa-mun-dir">
+            <div class="faixa-mun-asin">Exercício ${_st.exercicio}</div>
+            <div class="faixa-mun-plano">Conselho de Acompanhamento e Controle Social do Fundeb</div>
+          </div>
         </div>
         <div class="title-block">
           <div class="title-eyebrow">Análise das contas do Fundeb</div>
@@ -1166,20 +1171,18 @@ Ponto de entrada público: window._abrirParecerFundeb()
   function _cssParecerFinal() {
     return `
       *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
-    html,body{display:block!important;font-family:'Sora','Segoe UI',system-ui,sans-serif;font-size:12px;color:#1e293b;background:#f8fafc;line-height:1.5;width:100%}
-    body > .pagina{margin:0 auto}
-    .pagina{width:210mm;min-height:297mm;margin:0 auto;background:#fff;display:flex!important;flex-direction:column!important;align-items:stretch!important;gap:0!important;overflow:hidden;box-shadow:0 4px 32px rgba(0,0,0,.12)}
-    .pagina > *{display:block}
-    .cabecalho,.faixa-mun,.title-block,.corpo,.rodape{width:100%!important;max-width:100%!important}
-    .cabecalho{display:flex!important;flex-direction:row!important;align-items:center;justify-content:space-between;flex-wrap:nowrap}
-    .faixa-mun{display:flex!important;flex-direction:row!important;align-items:center;justify-content:space-between;flex-wrap:nowrap}
-    .corpo{display:flex!important;flex-direction:column!important;align-items:stretch}
-    .secao{display:flex!important;flex-direction:column!important}
-    .grid-2{display:grid!important;grid-template-columns:1fr 1fr!important}
-    .sign-grid{display:grid!important;grid-template-columns:1fr 1fr!important}
-    .limite{display:block!important}
-    .limite-top{display:flex!important;flex-direction:row!important;justify-content:space-between;align-items:center}
-    .limite-nums{display:flex!important;flex-direction:row!important;justify-content:space-between}
+      html,body{font-family:'Sora','Segoe UI',system-ui,sans-serif;font-size:12px;color:#1e293b;background:#f8fafc;line-height:1.5;min-width:210mm}
+      .pagina{width:210mm;min-height:297mm;margin:0 auto;background:#fff;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 4px 32px rgba(0,0,0,.12)}
+      .cabecalho,.faixa-mun,.title-block,.corpo,.rodape{width:100%}
+      .cabecalho{display:flex;flex-direction:row;align-items:center;justify-content:space-between;flex-wrap:nowrap}
+      .faixa-mun{display:flex;flex-direction:row;align-items:center;justify-content:space-between;flex-wrap:nowrap}
+      .corpo{display:flex;flex-direction:column;flex:1}
+      .secao{display:flex;flex-direction:column}
+      .grid-2{display:grid;grid-template-columns:1fr 1fr}
+      .sign-grid{display:grid;grid-template-columns:1fr 1fr}
+      .limite{display:block}
+      .limite-top{display:flex;flex-direction:row;justify-content:space-between;align-items:center}
+      .limite-nums{display:flex;flex-direction:row;justify-content:space-between}
     .cabecalho{background:linear-gradient(135deg,#0A3D62 0%,#1a5c91 100%);color:#fff;padding:14px 20px 12px;display:flex;align-items:center;justify-content:space-between;gap:12px}
     .cabecalho-logo{display:flex;align-items:center;gap:10px}
     .logo-icone img{width:36px;height:36px;object-fit:contain}
@@ -1503,9 +1506,8 @@ Ponto de entrada público: window._abrirParecerFundeb()
       .pf-acoes-rodape { display: flex; justify-content: space-between; gap: 10px; margin-top: 10px; padding-top: 14px; border-top: 1px solid #e2e8f0; }
 
       .pf-etapa-preview { max-width: 900px; }
-      .pf-preview-wrap { background: #e2e8f0; border-radius: 10px; overflow: auto; height: 75vh; min-height: 520px; padding: 12px; }
-      .pf-preview-iframe { width: 100%; height: 100%; min-width: 800px; border: none; display: block; background: #fff; border-radius: 6px; }
-
+      .pf-preview-wrap { background: #e2e8f0; border-radius: 10px; overflow: auto; height: 80vh; min-height: 560px; padding: 12px; }
+      .pf-preview-iframe { width: 100%; height: 100%; min-width: 820px; border: none; display: block; background: #fff; border-radius: 6px; }
       /* Modo manual */
       .pf-grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
       .pf-grid-iei { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
