@@ -19,6 +19,7 @@ Ponto de entrada público: window._abrirParecerFundeb()
       municipio: null,
       exercicio: EXERCICIO_ATUAL,
       bimestreAlvo: 6,
+      exerciciosDisponiveis: [],   // preenchido no _criarOverlay
       existentesNoAno: [],
       versaoAnterior: null,
       pdfFile: null,
@@ -49,7 +50,7 @@ Ponto de entrada público: window._abrirParecerFundeb()
     };
   }
 
-  async function _abrirParecerFundebWizard(cod, nome, uf, bimestre) {
+  async function _abrirParecerFundebWizard(cod, nome, uf, bimestre, exercicio) {
     const user = window._radarUser;
     if (!user?.uid) { _msg('Faça login para acessar o Parecer Fundeb.'); return; }
     _st = _estadoInicial();
@@ -59,6 +60,10 @@ Ponto de entrada público: window._abrirParecerFundeb()
       uf: uf || user.cod_uf,
     };
     _st.bimestreAlvo = (bimestre >= 1 && bimestre <= 6) ? Number(bimestre) : 6;
+    _st.exerciciosDisponiveis = _exerciciosPermitidos();
+    if (exercicio && _st.exerciciosDisponiveis.includes(Number(exercicio))) {
+      _st.exercicio = Number(exercicio);
+    }
     if (!_st.municipio.cod) { _msg('Município não identificado.'); return; }
     _criarOverlay();
     _render();
@@ -104,6 +109,28 @@ Ponto de entrada público: window._abrirParecerFundeb()
     }
   }
 
+  function _exerciciosPermitidos() {
+    const anoAtual = new Date().getFullYear();
+    // Do ano atual para trás, até 2018 (Lei 14.113/2020 + Fundeb prévio).
+    // Ajuste o limite inferior se sua base tiver histórico mais antigo.
+    const MIN = 2018;
+    const lista = [];
+    for (let a = anoAtual; a >= MIN; a--) lista.push(a);
+    return lista;
+  }
+
+  function _seletorExercicioHTML() {
+    return `
+      <div class="pf-campo" style="max-width:180px">
+        <label class="pf-label">Exercício</label>
+        <select id="pf-exercicio-alvo" class="pf-input">
+          ${(_st.exerciciosDisponiveis || []).map(a => `
+            <option value="${a}" ${_st.exercicio === a ? 'selected' : ''}>${a}</option>
+          `).join('')}
+        </select>
+      </div>`;
+  }
+
   function _seletorBimestreHTML() {
     const exist = new Set(_st.existentesNoAno || []);
     return `
@@ -131,6 +158,24 @@ Ponto de entrada público: window._abrirParecerFundeb()
     });
   }
 
+  function _bindSeletorExercicio() {
+    document.getElementById('pf-exercicio-alvo')?.addEventListener('change', async e => {
+      _st.exercicio = parseInt(e.target.value, 10);
+      _st.pareceerExistente = null;
+      _st.dadosExtraidos = null;
+      _st.checksumOk = null;
+      _st.forcarContinuar = false;
+      _st.existentesNoAno = [];
+      if (_st.etapa === 0) await _carregarStatus();
+      else _render();
+    });
+  }
+
+  function _bindSeletoresPeriodo() {
+    _bindSeletorBimestre();
+    _bindSeletorExercicio();
+  }
+
   function _renderStepper() {
     const el = document.getElementById('pf-stepper');
     if (!el) return;
@@ -149,7 +194,11 @@ Ponto de entrada público: window._abrirParecerFundeb()
     if (_st.carregandoStatus) {
       return `<div class="pf-loading">⏳ Verificando parecer ${_st.exercicio} · ${_st.bimestreAlvo}º bimestre…</div>`;
     }
-    const sel = _seletorBimestreHTML();
+    const selPeriodo = `
+      <div style="margin:12px auto 0;display:flex;justify-content:center;gap:10px;flex-wrap:wrap">
+        ${_seletorExercicioHTML()}
+        ${_seletorBimestreHTML()}
+      </div>`;
     if (_st.pareceerExistente) {
       const p = _st.pareceerExistente;
       return `
@@ -157,7 +206,7 @@ Ponto de entrada público: window._abrirParecerFundeb()
           <div class="pf-status-icone">📄</div>
           <div class="pf-status-titulo">Parecer ${_st.exercicio} · ${_st.bimestreAlvo}º bimestre já gerado</div>
           <div class="pf-status-sub">Versão ${p.versao} · gerado em ${_fmtData(p.atualizado_em)}</div>
-          <div style="margin:12px auto 0;display:flex;justify-content:center">${sel}</div>
+          ${selPeriodo}
           <div class="pf-status-acoes">
             <button id="pf-ver" class="pf-btn pf-btn-secundario">Ver parecer</button>
             <button id="pf-enviar-email-status" class="pf-btn pf-btn-secundario">📧 Enviar por e-mail</button>
@@ -170,7 +219,7 @@ Ponto de entrada público: window._abrirParecerFundeb()
         <div class="pf-status-icone">⚖️</div>
         <div class="pf-status-titulo">Nenhum parecer gerado para ${_st.exercicio} · ${_st.bimestreAlvo}º bimestre</div>
         <div class="pf-status-sub">Gere o parecer do CACS a partir do demonstrativo do SIOPE.</div>
-        <div style="margin:12px auto 0;display:flex;justify-content:center">${sel}</div>
+        ${selPeriodo}
         <div class="pf-status-acoes">
           <button id="pf-gerar" class="pf-btn pf-btn-primario">Gerar Parecer</button>
         </div>
@@ -202,7 +251,7 @@ Ponto de entrada público: window._abrirParecerFundeb()
       if (_st.pareceerExistente?.url_download) window.open(_st.pareceerExistente.url_download, '_self');
     });
     document.getElementById('pf-enviar-email-status')?.addEventListener('click', _abrirModalEnvioEmail);
-    _bindSeletorBimestre();
+    _bindSeletoresPeriodo();
   }
 
   function _abrirModalEnvioEmail() {
@@ -357,7 +406,10 @@ Ponto de entrada público: window._abrirParecerFundeb()
     return `
       <div class="pf-etapa">
         <h3 class="pf-etapa-titulo">Envie o demonstrativo do Fundeb</h3>
-        ${_seletorBimestreHTML()}
+        <div style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap">
+          ${_seletorExercicioHTML()}
+          ${_seletorBimestreHTML()}
+        </div>
         <div class="pf-info-box">
           📌 Baixe o PDF no <a href="${urlSiope}" target="_blank" rel="noopener">portal do SIOPE</a>,
           selecionando o <strong>${_st.bimestreAlvo}º bimestre de ${_st.exercicio}</strong>
@@ -416,7 +468,7 @@ Ponto de entrada público: window._abrirParecerFundeb()
       _st.etapa = 2;
       _render();
     });
-    _bindSeletorBimestre
+    _bindSeletoresPeriodo();
   }
 
   async function _processarUpload(file) {
