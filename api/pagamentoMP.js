@@ -1667,8 +1667,30 @@ async function _handleAppGruposAtivos(req, res) {
   return json(res, 200, { ok: true });
 }
 
+// Ponte de identidade: troca sessão de assinante / link de lead por um custom token do Firebase.
+async function _handleAppToken(req, res) {
+  const c = await _identificarChamador(req, res);
+  if (!c) return;
+  if (!(await _limiteTaxa('tk_' + _idVotante(c), 120, 60 * 60 * 1000))) {
+    return json(res, 429, { ok: false, message: 'Muitas tentativas. Tente mais tarde.' });
+  }
+  let uidFirebase, claims;
+  if (c.tipo === 'assinante') {
+    uidFirebase = c.uid;
+    claims = { t: 'assinante', ...(c.assinaturaId ? { aid: c.assinaturaId } : {}) };
+  } else {
+    // "ate" (epoch em segundos) permite às regras cortar o acesso quando o link vence.
+    const fimMs = c.expiraEm ? new Date(c.expiraEm).getTime() : Date.now() + 24 * 60 * 60 * 1000;
+    uidFirebase = 'lead_' + c.leadId;
+    claims = { t: 'lead', nid: c.newsletterId || '', ate: Math.floor(fimMs / 1000) };
+  }
+  const token = await admin.auth().createCustomToken(uidFirebase, claims);
+  return json(res, 200, { ok: true, token });
+}
+
 async function _handleApp(req, res, acao) {
   try {
+    if (acao === 'app-token') return await _handleAppToken(req, res);
     if (acao === 'app-registrar-acesso') return await _handleAppRegistrarAcesso(req, res);
     if (acao === 'app-reagir') return await _handleAppReagir(req, res);
     if (acao === 'app-feedback') return await _handleAppFeedback(req, res);
@@ -2373,7 +2395,7 @@ export default async function handler(req, res) {
       'encerrar-sessao', 'gerar-cobranca-cancelamento', 'salvar-quiz', 
       'quiz-historico', 'quiz-resumo-geral', 'regenerar-token-ativacao', 'admin-enviar-link-acesso', 'solicitar-link-acesso',
       'quiz-iniciar', 'quiz-abandonar',
-      'app-registrar-acesso', 'app-reagir', 'app-feedback', 'app-grupos-ativos'
+      'app-registrar-acesso', 'app-reagir', 'app-feedback', 'app-grupos-ativos', 'app-token'
     ];
 
     if (!acao || !acoesPublicas.includes(acao)) {
@@ -2485,7 +2507,7 @@ export default async function handler(req, res) {
     }
 
     // ── POST ?acao=app-* ──────────────────────────────────────────────────────
-    if (req.method === 'POST' && ['app-registrar-acesso', 'app-reagir', 'app-feedback', 'app-grupos-ativos'].includes(acao)) {
+    if (req.method === 'POST' && ['app-registrar-acesso', 'app-reagir', 'app-feedback', 'app-grupos-ativos', 'app-token'].includes(acao)) {
       return _handleApp(req, res, acao);
     }
 
