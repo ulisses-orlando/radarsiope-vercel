@@ -249,7 +249,7 @@ Ponto de entrada público: window._abrirParecerFundeb()
     });
     document.getElementById('pf-ver')?.addEventListener('click', () => {
       if (_st.pareceerExistente?.url_download) {
-        window.open(_st.pareceerExistente.url_download, '_blank', 'noopener,noreferrer');
+        window.open(_st.pareceerExistente.url_download, '_self');
       }
     });
     document.getElementById('pf-enviar-email-status')?.addEventListener('click', _abrirModalEnvioEmail);
@@ -1056,7 +1056,7 @@ Ponto de entrada público: window._abrirParecerFundeb()
     document.getElementById('pf-abrir-final').addEventListener('click', () => {
       const url = r?.url_download;
       if (!url) { _msg('URL do parecer não disponível.'); return; }
-      window.open(url, '_blank', 'noopener,noreferrer');
+      window.open(url, '_self');
     });
     document.getElementById('pf-fechar-final').addEventListener('click', _fechar);
   }
