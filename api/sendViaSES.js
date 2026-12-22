@@ -275,7 +275,7 @@ async function _parecerFundebFinalizar(req, res) {
   return res.status(200).json({ ok: true, url_download: urlDownload, enviado_email: enviadoEmail, versao: data.versao });
 }
 
-// ── Helper: injeta barra flutuante de volta no HTML do parecer ──────────────
+// ── Injeta barra flutuante "← Voltar" no topo do HTML do parecer ─────────────
 function _injetarBarraVolta(html) {
   const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'https://radarsiope.com.br';
   const barra = `
@@ -325,32 +325,32 @@ async function _parecerFundebVer(req, res) {
       .eq('status', 'finalizado')
       .maybeSingle();
 
-    if (error || !data) {
-      res.setHeader('Content-Type', 'text/html; charset=utf-8');
-      return res.status(404).send('<!DOCTYPE html><html><body><h2>Parecer não encontrado ou link inválido.</h2></body></html>');
-    }
+      if (error || !data) {
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        return res.status(404).send('<!DOCTYPE html><html><body><h2>Parecer não encontrado ou link inválido.</h2></body></html>');
+      }
 
-    // ✅ await aqui — montarHTMLParecer é async
+      // ✅ await aqui — montarHTMLParecer é async
       const html = await montarHTMLParecer({
-      dadosExtraidos: data.dados_extraidos,
-      form: {
-        presidenteNome: data.presidente_cacs_nome,
-        presidenteEmail: data.presidente_cacs_email,
-        membros: data.membros_cacs,
-        checklist: data.checklist_documental,
-        conclusaoTipo: data.conclusao_tipo,
-        conclusaoTexto: data.conclusao_parecer,
-      },
-      municipio: { cod: data.cod_municipio, uf: data.uf, nome: data.municipio_nome },
-      exercicio: data.exercicio,
-      bimestre: data.bimestre_referencia || 6,
-      pdfNome: data.pdf_original_nome,
-      dataGeracao: data.atualizado_em ? new Date(data.atualizado_em) : new Date(),
-    });
+        dadosExtraidos: data.dados_extraidos,
+        form: {
+          presidenteNome: data.presidente_cacs_nome,
+          presidenteEmail: data.presidente_cacs_email,
+          membros: data.membros_cacs,
+          checklist: data.checklist_documental,
+          conclusaoTipo: data.conclusao_tipo,
+          conclusaoTexto: data.conclusao_parecer,
+        },
+        municipio: { cod: data.cod_municipio, uf: data.uf, nome: data.municipio_nome },
+        exercicio: data.exercicio,
+        bimestre: data.bimestre_referencia || 6,
+        pdfNome: data.pdf_original_nome,
+        dataGeracao: data.atualizado_em ? new Date(data.atualizado_em) : new Date(),
+      }
+    );
 
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    const htmlComBarra = _injetarBarraVolta(html);
-    return res.status(200).send(htmlComBarra);
+    return res.status(200).send(_injetarBarraVolta(html));
 
   } catch (err) {
     console.error('[parecer_fundeb_ver] Erro:', err);
