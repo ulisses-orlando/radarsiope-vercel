@@ -76,8 +76,8 @@
         }
       });
 
-      // Sessão já existente: valida e entra direto
-      firebase.auth().onAuthStateChanged((u) => { if (u && !entrando) validar(u); });
+      // Sessão já existente: valida e entra direto (ignora logins de assinante/lead)
+      firebase.auth().onAuthStateChanged((u) => { if (u && u.email && !entrando) validar(u); });
     })();
   </script>
 </body>
