@@ -72,8 +72,13 @@ async function _verificarAcessoParecerFundeb(uid, codMunicipio) {
 // ── GET ?acao=parecer_fundeb_status ─────────────────────────────────────
 async function _parecerFundebStatus(req, res) {
   const { uid, cod_municipio, uf, exercicio } = req.query;
+  const bimestre = Number(req.query.bimestre || 6);
+
   if (!uid || !cod_municipio || !uf || !exercicio) {
     return res.status(400).json({ ok: false, error: 'uid, cod_municipio, uf e exercicio são obrigatórios.' });
+  }
+  if (![1, 2, 3, 4, 5, 6].includes(bimestre)) {
+    return res.status(400).json({ ok: false, error: 'bimestre inválido (1..6).' });
   }
 
   const acesso = await _verificarAcessoParecerFundeb(uid, cod_municipio);
@@ -81,10 +86,11 @@ async function _parecerFundebStatus(req, res) {
 
   const { data, error } = await supabase
     .from('pareceres_fundeb')
-    .select('versao, atualizado_em, token_acesso, presidente_cacs_email')
+    .select('versao, atualizado_em, token_acesso, presidente_cacs_email, bimestre_referencia')
     .eq('cod_municipio', cod_municipio)
     .eq('uf', uf)
     .eq('exercicio', Number(exercicio))
+    .eq('bimestre_referencia', bimestre)
     .maybeSingle();
 
   if (error) {
@@ -92,15 +98,25 @@ async function _parecerFundebStatus(req, res) {
     return res.status(500).json({ ok: false, error: 'Erro ao consultar status do parecer.' });
   }
 
+  const { data: lista } = await supabase
+    .from('pareceres_fundeb')
+    .select('bimestre_referencia')
+    .eq('cod_municipio', cod_municipio)
+    .eq('uf', uf)
+    .eq('exercicio', Number(exercicio))
+    .eq('status', 'finalizado');
+
   return res.status(200).json({
     ok: true,
     existe: !!data,
     parecer: data ? {
       versao: data.versao,
+      bimestre_referencia: data.bimestre_referencia,
       atualizado_em: data.atualizado_em,
       url_download: `${process.env.NEXT_PUBLIC_BASE_URL}/api/sendViaSES?acao=parecer_fundeb_ver&token=${data.token_acesso}`,
       presidente_cacs_email: data.presidente_cacs_email || null,
     } : null,
+    existentes_no_ano: (lista || []).map(r => r.bimestre_referencia).sort((a, b) => a - b),
   });
 }
 
@@ -169,10 +185,16 @@ async function _enviarEmailParecer(req, res) {
 async function _parecerFundebFinalizar(req, res) {
   const body = await _lerBody(req);
   const {
-    uid, cod_municipio, uf, municipio_nome, exercicio, pdf_nome, dados_extraidos,
+    uid, cod_municipio, uf, municipio_nome, exercicio, bimestre,
+    pdf_nome, dados_extraidos,
     presidente_cacs_nome, presidente_cacs_email, membros_cacs,
     checklist_documental, conclusao_tipo, conclusao_parecer, enviar_email,
   } = body || {};
+
+  const bimestreNum = Number(bimestre || dados_extraidos?.bimestre_pdf || 6);
+  if (![1, 2, 3, 4, 5, 6].includes(bimestreNum)) {
+    return res.status(400).json({ ok: false, error: 'bimestre inválido (1..6).' });
+  }
 
   if (!uid || !cod_municipio || !uf || !municipio_nome || !exercicio || !dados_extraidos || !presidente_cacs_email) {
     return res.status(400).json({ ok: false, error: 'Campos obrigatórios ausentes.' });
@@ -187,6 +209,7 @@ async function _parecerFundebFinalizar(req, res) {
     .eq('cod_municipio', cod_municipio)
     .eq('uf', uf)
     .eq('exercicio', Number(exercicio))
+    .eq('bimestre_referencia', bimestreNum)
     .maybeSingle();
 
   const { data, error } = await supabase
@@ -196,7 +219,7 @@ async function _parecerFundebFinalizar(req, res) {
       uf,
       municipio_nome,
       exercicio: Number(exercicio),
-      bimestre_referencia: dados_extraidos.bimestre_pdf || 6,
+      bimestre_referencia: bimestreNum,
       status: 'finalizado',
       pdf_original_nome: pdf_nome || null,
       data_upload: new Date().toISOString(),
@@ -209,7 +232,7 @@ async function _parecerFundebFinalizar(req, res) {
       conclusao_parecer,
       criado_por: uid,
       versao: (existente?.versao || 0) + 1,
-    }, { onConflict: 'cod_municipio,uf,exercicio' })
+    }, { onConflict: 'cod_municipio,uf,exercicio,bimestre_referencia' })
     .select('token_acesso, versao')
     .single();
 
@@ -219,17 +242,17 @@ async function _parecerFundebFinalizar(req, res) {
   }
 
   const urlDownload = `${process.env.NEXT_PUBLIC_BASE_URL}/api/sendViaSES?acao=parecer_fundeb_ver&token=${data.token_acesso}`;
+  const rotuloBim = bimestreNum === 6 ? 'anual (6º bimestre)' : `${bimestreNum}º bimestre`;
 
-  // E-mail via Zoho, reaproveitando o /api/enviarEmail já existente
   let enviadoEmail = false;
   if (enviar_email !== false) {
     try {
-        await enviarEmail({
+      await enviarEmail({
         para: presidente_cacs_email,
-        assunto: `Parecer do CACS Fundeb ${exercicio} — pronto para análise`,
+        assunto: `Parecer do CACS Fundeb ${exercicio} — ${rotuloBim}`,
         html: `
           <p>Olá, ${escaparHtml(presidente_cacs_nome || '')}.</p>
-          <p>O parecer do Fundeb referente ao exercício de ${escaparHtml(exercicio)} foi gerado e está disponível para análise do CACS.</p>
+          <p>O parecer do Fundeb referente ao exercício de ${escaparHtml(exercicio)} (${escaparHtml(rotuloBim)}) foi gerado e está disponível para análise do CACS.</p>
           <p><a href="${urlDownload}">Clique aqui para visualizar o parecer</a></p>
           <p style="color:#64748b;font-size:12px">Radar SIOPE — radarsiope.com.br</p>
         `,
@@ -277,6 +300,7 @@ async function _parecerFundebVer(req, res) {
       },
       municipio: { cod: data.cod_municipio, uf: data.uf, nome: data.municipio_nome },
       exercicio: data.exercicio,
+      bimestre: data.bimestre_referencia || 6,
       pdfNome: data.pdf_original_nome,
       dataGeracao: data.atualizado_em ? new Date(data.atualizado_em) : new Date(),
     });
