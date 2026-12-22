@@ -530,7 +530,7 @@ function _indCard(label, valor, status) {
 }
 function _pct(v) {
   if (v === null || v === undefined) return '—';
-  return `${Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
+  return `${Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`;
 }
 function _moeda(v) {
   if (v === null || v === undefined) return '—';
