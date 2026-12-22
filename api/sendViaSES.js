@@ -275,6 +275,39 @@ async function _parecerFundebFinalizar(req, res) {
   return res.status(200).json({ ok: true, url_download: urlDownload, enviado_email: enviadoEmail, versao: data.versao });
 }
 
+// ── Helper: injeta barra flutuante de volta no HTML do parecer ──────────────
+function _injetarBarraVolta(html) {
+  const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'https://radarsiope.com.br';
+  const barra = `
+    <div id="rs-voltar-barra" style="
+      position:fixed;top:0;left:0;right:0;z-index:99999;
+      background:linear-gradient(135deg,#0A3D62 0%,#1a5c91 100%);
+      color:#fff;padding:10px 16px;
+      display:flex;align-items:center;justify-content:space-between;gap:12px;
+      font-family:'Sora','Segoe UI',system-ui,sans-serif;font-size:13px;
+      box-shadow:0 2px 8px rgba(0,0,0,.15);
+    ">
+      <a href="${baseUrl}" style="
+        display:inline-flex;align-items:center;gap:8px;
+        background:rgba(255,255,255,.2);color:#fff;text-decoration:none;
+        padding:6px 12px;border-radius:6px;font-weight:600;
+        border:1px solid rgba(255,255,255,.3);
+      ">← Voltar ao Radar SIOPE</a>
+      <span style="font-weight:700;font-size:13px;opacity:.9">Parecer do CACS Fundeb</span>
+      <button onclick="window.print()" style="
+        background:rgba(255,255,255,.2);border:1px solid rgba(255,255,255,.3);
+        color:#fff;padding:6px 12px;border-radius:6px;cursor:pointer;
+        font-size:12px;font-weight:600;font-family:inherit;
+      ">🖨️ Imprimir / PDF</button>
+    </div>
+    <style>
+      body { padding-top: 56px !important; }
+      @media print { #rs-voltar-barra { display: none !important; } body { padding-top: 0 !important; } }
+    </style>
+  `;
+  return html.replace(/<body([^>]*)>/i, `<body$1>${barra}`);
+}
+
 // ── GET ?acao=parecer_fundeb_ver ────────────────────────────────────────
 // Acesso público por token (link enviado ao presidente do CACS), sem login.
 async function _parecerFundebVer(req, res) {
@@ -298,7 +331,7 @@ async function _parecerFundebVer(req, res) {
     }
 
     // ✅ await aqui — montarHTMLParecer é async
-    const html = await montarHTMLParecer({
+      const html = await montarHTMLParecer({
       dadosExtraidos: data.dados_extraidos,
       form: {
         presidenteNome: data.presidente_cacs_nome,
@@ -316,7 +349,8 @@ async function _parecerFundebVer(req, res) {
     });
 
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    return res.status(200).send(html);
+    const htmlComBarra = _injetarBarraVolta(html);
+    return res.status(200).send(htmlComBarra);
 
   } catch (err) {
     console.error('[parecer_fundeb_ver] Erro:', err);
