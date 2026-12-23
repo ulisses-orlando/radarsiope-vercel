@@ -716,7 +716,7 @@ async function renderMunicipio(destinatario, acesso, newsletter) {
 
     if (resumo && cod && (acesso.isAssinante || acesso.acessoProTemp)) {
       // ✅ BUSCA VITRINE GLOBAL (Supabase) — não mais da newsletter
-      const temFeatureMunicipios = !!destinatario.features?.max_municipios;
+      const temFeatureMunicipios = !!destinatario.features?.max_municipios || acesso.acessoProTemp;
       const vitrine = temFeatureMunicipios ? await _buscarVitrineGlobal() : [];
       
       dadosMunicipioAtual = { cod_municipio: _normalizarCod(cod), nome, uf, vitrine };
@@ -881,7 +881,7 @@ function _renderSeletorMunicipio(tituloEl, municipiosPlano, destinatario, acesso
 
       if (resumo && (acesso.isAssinante || acesso.acessoProTemp)) {
         // ✅ BUSCA VITRINE GLOBAL (Supabase) — não mais da newsletter
-        const temFeatureMunicipios = !!destinatario.features?.max_municipios;
+        const temFeatureMunicipios = !!destinatario.features?.max_municipios || acesso.acessoProTemp;
         const vitrine = temFeatureMunicipios ? await _buscarVitrineGlobal() : [];
         
         dadosMunicipioAtual = {
@@ -2880,8 +2880,10 @@ async function verHistoricoCompleto() {
         vitrineGrafContainer,
         dadosMunicipioAtual.vitrine,
         dadosMunicipioAtual.cod_municipio,
-        false   // sem blur — histórico só aparece para assinante
+        false   // sem blur — histórico só aparece para assinante ou período de teste
       );
+    } else {
+      vitrineGrafContainer?.remove(); // sem gráficos configurados: não deixa "Carregando…"
     }
   } catch (err) {
     console.error('[verNL] Erro ao carregar histórico:', err);
