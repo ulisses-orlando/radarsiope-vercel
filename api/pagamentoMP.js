@@ -1361,6 +1361,48 @@ function _supabase() {
   }
   return _sbAdmin;
 }
+
+// ─── Proxy do admin para o Supabase (lista branca de tabela + método) ────────
+const _ADMIN_DB = {
+  leads: ['GET', 'HEAD', 'PATCH'],
+  leads_envios: ['GET', 'POST', 'PATCH'],
+  leads_mensagens: ['GET', 'POST'],
+  leads_interacoes: ['GET', 'POST'],
+  chat_edicoes_indices: ['POST', 'PATCH'],
+  newsletter_vitrine_app: ['GET', 'POST', 'DELETE'],
+  indicadores: ['GET'],
+  config_vitrine: ['PATCH'],
+  config_vitrine_indicadores: ['GET', 'POST', 'DELETE'],
+  log_envio_automatico: ['POST'],
+};
+
+async function _handleAdminDb(req, res) {
+  const { method, path, headers = {}, body } = req.body || {};
+  const alvo = new URL(String(path || ''), 'http://local');
+  const tabela = alvo.pathname.match(/^\/rest\/v1\/([a-z0-9_]+)$/)?.[1];
+  if (!tabela || !Object.hasOwn(_ADMIN_DB, tabela) || !_ADMIN_DB[tabela].includes(method)) {
+    return json(res, 403, { message: `Operação não permitida: ${method} ${tabela || path}` });
+  }
+
+  const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_KEY || process.env.VITE_SUPABASE_SERVICE_KEY;
+  const h = { apikey: key, Authorization: `Bearer ${key}` };
+  for (const nome of ['accept', 'content-type', 'prefer', 'range', 'range-unit']) {
+    if (headers[nome]) h[nome] = headers[nome];
+  }
+
+  const r = await fetch(`${url}${alvo.pathname}${alvo.search}`, {
+    method,
+    headers: h,
+    body: ['GET', 'HEAD'].includes(method) ? undefined : body,
+  });
+  for (const nome of ['content-type', 'content-range']) {
+    const v = r.headers.get(nome);
+    if (v) res.setHeader(nome, v);
+  }
+  res.statusCode = r.status;
+  res.end(await r.text());
+}
 //const _escHtml = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 function _aplicarPlaceholdersLead(tpl, d) {
@@ -2395,7 +2437,8 @@ export default async function handler(req, res) {
       'encerrar-sessao', 'gerar-cobranca-cancelamento', 'salvar-quiz', 
       'quiz-historico', 'quiz-resumo-geral', 'regenerar-token-ativacao', 'admin-enviar-link-acesso', 'solicitar-link-acesso',
       'quiz-iniciar', 'quiz-abandonar',
-      'app-registrar-acesso', 'app-reagir', 'app-feedback', 'app-grupos-ativos', 'app-token'
+      'app-registrar-acesso', 'app-reagir', 'app-feedback', 'app-grupos-ativos', 'app-token',
+      'admin-db'
     ];
 
     if (!acao || !acoesPublicas.includes(acao)) {
@@ -2442,6 +2485,11 @@ export default async function handler(req, res) {
     if (acao === 'regenerar-token-ativacao') return _handleRegenerarTokenAtivacao(req, res);
 
     if (acao === 'solicitar-link-acesso') return _handleSolicitarLinkAcesso(req, res);
+
+    if (req.method === 'POST' && acao === 'admin-db') {
+      if (!(await exigirAdmin(req, res))) return;
+      return await _handleAdminDb(req, res);
+    }
 
     if (acao === 'admin-enviar-link-acesso') {
       const adm = await exigirAdmin(req, res);
