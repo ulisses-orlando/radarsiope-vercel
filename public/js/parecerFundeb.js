@@ -10,6 +10,7 @@ Ponto de entrada público: window._abrirParecerFundeb()
   const API = '/api/sendViaSES';
   const EXERCICIO_ATUAL = new Date().getFullYear();
   const MODO_DEMO = false;
+  const EXERCICIO_MIN = 2026;
 
   let _st = _estadoInicial();
 
@@ -17,7 +18,7 @@ Ponto de entrada público: window._abrirParecerFundeb()
     return {
       etapa: 0,
       municipio: null,
-      exercicio: EXERCICIO_ATUAL,
+      exercicio: Math.max(EXERCICIO_ATUAL, EXERCICIO_MIN),
       bimestreAlvo: 6,
       exerciciosDisponiveis: [],   // preenchido no _criarOverlay
       existentesNoAno: [],
@@ -113,7 +114,7 @@ Ponto de entrada público: window._abrirParecerFundeb()
     const anoAtual = new Date().getFullYear();
     // Do ano atual para trás, até 2018 (Lei 14.113/2020 + Fundeb prévio).
     // Ajuste o limite inferior se sua base tiver histórico mais antigo.
-    const MIN = 2018;
+    const MIN = 2026;
     const lista = [];
     for (let a = anoAtual; a >= MIN; a--) lista.push(a);
     return lista;
