@@ -79,8 +79,8 @@ async function _parecerFundebStatus(req, res) {
   }
   const anoNum = Number(exercicio);
   const anoAtual = new Date().getFullYear();
-  if (!Number.isInteger(anoNum) || anoNum < 2018 || anoNum > anoAtual) {
-    return res.status(400).json({ ok: false, error: `exercicio inválido (use 2018..${anoAtual}).` });
+  if (!Number.isInteger(anoNum) || anoNum < 2026 || anoNum > anoAtual) {
+    return res.status(400).json({ ok: false, error: `exercicio inválido (use 2026..${anoAtual}).` });
   }
   if (![1, 2, 3, 4, 5, 6].includes(bimestre)) {
     return res.status(400).json({ ok: false, error: 'bimestre inválido (1..6).' });
@@ -206,8 +206,8 @@ async function _parecerFundebFinalizar(req, res) {
   }
   const anoNum = Number(exercicio);
   const anoAtual = new Date().getFullYear();
-  if (!Number.isInteger(anoNum) || anoNum < 2018 || anoNum > anoAtual) {
-    return res.status(400).json({ ok: false, error: `exercicio inválido (use 2018..${anoAtual}).` });
+  if (!Number.isInteger(anoNum) || anoNum < 2026 || anoNum > anoAtual) {
+    return res.status(400).json({ ok: false, error: `exercicio inválido (use 2026..${anoAtual}).` });
   }
 
   const acesso = await _verificarAcessoParecerFundeb(uid, cod_municipio);
