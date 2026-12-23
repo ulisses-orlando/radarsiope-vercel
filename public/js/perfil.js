@@ -114,6 +114,7 @@
     injetarEstilo();
     const db = await esperarDb();
     if (!db) { alvo.textContent = 'Não foi possível carregar o perfil agora.'; return; }
+    await window.garantirAuth?.();
     try {
       const uref = db.collection('usuarios').doc(sess.uid);
       const [uSnap, aSnap] = await Promise.all([uref.get(), buscarAssinatura(uref, sess.assinaturaId)]);

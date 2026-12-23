@@ -2049,9 +2049,10 @@ async function _tentarModoAssinante(dadosSessao) {
       try { sessionStorage.setItem('rs_tab_session_id', sessao.session_id); } catch (e) { }
     }
     if (!(await _checarSessaoCritica())) return false;
+    await window.garantirAuth?.();
 
     // Inicia validação em background (silenciosa para atualizar features)
-    _validarSessaoBackground(sessao);
+    _validarSessaoBackground(sessao); 
 
     // Monta destinatário a partir da sessão local
     const destinatario = {
@@ -2342,23 +2343,8 @@ async function _tentarModoAlerta() {
     return;
   }
 
-  // ── Lead → comportamento original ─────────────────────────────────────────
-  try {
-    const userSnap = await db.collection('usuarios').doc(sessao.uid).get();
-    if (!userSnap.exists) {
-      mostrarErro(
-        'Sessão expirada.',
-        'Acesse pelo link recebido por WhatsApp ou e-mail.'
-      );
-      return;
-    }
-    const destinatario = { _uid: userSnap.id, ...userSnap.data() };
-    publicarRadarUser(destinatario, 'leads', null);
-    _exibirAppSemEdicao(destinatario, null);
-  } catch (err) {
-    console.error('[verNL] Erro no modo alerta (lead):', err);
-    mostrarErro('Erro ao carregar seus dados.', err.message);
-  }
+  // ── Lead: sem o link não há credencial → tela de acesso ───────────────────
+  _mostrarTelaAcesso({ email: sessao.email });
 }
 
 // ─── FLUXO PRINCIPAL ──────────────────────────────────────────────────────────
@@ -2376,8 +2362,11 @@ async function _executarPreview(params) {
   if (!mun) { mostrarErro('Código do município ausente.'); return; }
 
   try {
+    await window.garantirAuth?.(); // preview: aguarda o login do admin
+
     // Busca newsletter
     const snap = await db.collection('newsletters').doc(nid).get();
+
     if (!snap.exists) { mostrarErro('Edição não encontrada.'); return; }
     const newsletter = { id: snap.id, ...snap.data() };
     window._newsletterAtual = newsletter;

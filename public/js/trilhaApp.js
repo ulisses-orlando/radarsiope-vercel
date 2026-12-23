@@ -376,6 +376,7 @@
       return _todasEdicoesCache;
     }
     if (!window.db) { console.warn('[Trilha] window.db não está disponível'); return []; }
+    await window.garantirAuth?.();
     try {
       const snap = await window.db.collection('newsletters')
         .where('enviada', '==', true)

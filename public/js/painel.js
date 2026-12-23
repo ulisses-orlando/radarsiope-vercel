@@ -6,6 +6,7 @@ let solicitacaoEmEdicao = { usuarioId: null, solicitacaoId: null };
 document.addEventListener('DOMContentLoaded', async () => {
   const usuario = _usuarioSessao();
   if (!usuario || !(await _sessaoAtiva(usuario))) { _mostrarSemSessao(); return; }
+  await window.garantirAuth?.();
 
   const uid = usuario.id;
 
