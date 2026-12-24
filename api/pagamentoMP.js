@@ -1730,8 +1730,25 @@ async function _handleAppToken(req, res) {
   return json(res, 200, { ok: true, token });
 }
 
+// Vitrine da Trilha (lead/visitante): só metadados, nunca o conteúdo das edições.
+let _vitrineCache = { ts: 0, edicoes: null };
+
+async function _handleAppVitrine(req, res) {
+  if (!_vitrineCache.edicoes || Date.now() - _vitrineCache.ts > 5 * 60 * 1000) {
+    const snap = await db.collection('newsletters')
+      .where('enviada', '==', true)
+      .orderBy('data_publicacao', 'desc')
+      .limit(500)
+      .select('titulo', 'tipo', 'edicao', 'formato')
+      .get();
+    _vitrineCache = { ts: Date.now(), edicoes: snap.docs.map((d) => ({ id: d.id, ...d.data() })) };
+  }
+  return json(res, 200, { ok: true, edicoes: _vitrineCache.edicoes });
+}
+
 async function _handleApp(req, res, acao) {
   try {
+    if (acao === 'app-vitrine') return await _handleAppVitrine(req, res);
     if (acao === 'app-token') return await _handleAppToken(req, res);
     if (acao === 'app-registrar-acesso') return await _handleAppRegistrarAcesso(req, res);
     if (acao === 'app-reagir') return await _handleAppReagir(req, res);
@@ -2438,7 +2455,7 @@ export default async function handler(req, res) {
       'quiz-historico', 'quiz-resumo-geral', 'regenerar-token-ativacao', 'admin-enviar-link-acesso', 'solicitar-link-acesso',
       'quiz-iniciar', 'quiz-abandonar',
       'app-registrar-acesso', 'app-reagir', 'app-feedback', 'app-grupos-ativos', 'app-token',
-      'admin-db'
+      'app-vitrine', 'admin-db'
     ];
 
     if (!acao || !acoesPublicas.includes(acao)) {
@@ -2555,7 +2572,7 @@ export default async function handler(req, res) {
     }
 
     // ── POST ?acao=app-* ──────────────────────────────────────────────────────
-    if (req.method === 'POST' && ['app-registrar-acesso', 'app-reagir', 'app-feedback', 'app-grupos-ativos', 'app-token'].includes(acao)) {
+    if (req.method === 'POST' && ['app-registrar-acesso', 'app-reagir', 'app-feedback', 'app-grupos-ativos', 'app-token', 'app-vitrine'].includes(acao)) {
       return _handleApp(req, res, acao);
     }
 
