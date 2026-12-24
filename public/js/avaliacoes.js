@@ -116,10 +116,12 @@ async function carregarRelatorioAvaliacoes() {
 
 function _popularComboTipos() {
   const select = document.getElementById('filtro-tipo-avaliacoes');
-  if (!select || select.options.length > 1) return;
+  if (!select) return;
 
-  // 🔑 Combo vem da coleção tipo_newsletters, somente is_newsletter == true.
-  //    value = ID do tipo → filtro exato por newsletters.tipo
+  // 🔑 Limpa opções anteriores (mantém apenas "Todos os tipos")
+  select.innerHTML = '<option value="todos">Todos os tipos</option>';
+
+  // Popula com IDs corretos
   _avaliacoesState.tiposNewsletter.forEach(t => {
     const opt = document.createElement('option');
     opt.value = t.id;
