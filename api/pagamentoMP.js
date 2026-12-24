@@ -1023,9 +1023,34 @@ async function _lerCupomValido(codigo, planId, cicloMeses) {
   }
   const maxUsos = c.max_usos || 0;
   if (maxUsos > 0 && (c.usos_atuais || 0) >= maxUsos) throw new Error('Limite de usos do cupom atingido.');
-  if (c.plano_id && planId && c.plano_id !== planId) throw new Error('Este cupom não é válido para o plano escolhido.');
-  if (c.ciclo_cupom && cicloMeses && String(c.ciclo_cupom) !== String(cicloMeses)) throw new Error('Este cupom não é válido para o ciclo escolhido.');
-  return { codigo: c.codigo || codigo, tipo: c.tipo, valor: c.valor };
+  if (c.plano_id && planId && c.plano_id !== planId) {
+    const p = await db.collection('planos').doc(c.plano_id).get();
+    throw new Error(`Este cupom é válido apenas para o plano ${p.data()?.nome || c.plano_id}.`);
+  }
+  if (c.ciclo_cupom && cicloMeses && String(c.ciclo_cupom) !== String(cicloMeses)) {
+    throw new Error(`Este cupom é válido apenas para o ciclo de ${c.ciclo_cupom} mês(es).`);
+  }
+  return {
+    codigo: c.codigo || codigo, tipo: c.tipo, valor: c.valor,
+    restam: maxUsos > 0 ? maxUsos - (c.usos_atuais || 0) : null,
+  };
+}
+
+async function _handleValidarCupom(req, res) {
+  try {
+    const b = req.body || {};
+    const codigo = _txt(b.codigo, 40);
+    if (!codigo) return json(res, 400, { ok: false, message: 'Digite um código de cupom.' });
+    const ip = String(req.headers?.['x-forwarded-for'] || req.socket?.remoteAddress || '').split(',')[0].trim();
+    const chave = 'cp_ip_' + crypto.createHash('sha256').update(ip).digest('hex').slice(0, 24);
+    if (!(await _limiteTaxa(chave, 20, 10 * 60 * 1000))) {
+      return json(res, 429, { ok: false, message: 'Muitas tentativas. Aguarde alguns minutos.' });
+    }
+    const cupom = await _lerCupomValido(codigo, _txt(b.planId, 80), Number(b.cicloMeses));
+    return json(res, 200, { ok: true, cupom });
+  } catch (err) {
+    return json(res, 400, { ok: false, message: err.message });
+  }
 }
 
 async function _handleCriarAssinatura(req, res) {
@@ -1109,7 +1134,7 @@ async function _handleCriarAssinatura(req, res) {
     if (!uq.empty) {
       const uDoc = uq.docs[0];
       userId = uDoc.id;
-      const ativa = await uDoc.ref.collection('assinaturas').where('status', '==', 'ativa').limit(1).get();
+      const ativa = await uDoc.ref.collection('assinaturas').where('status', 'in', ['ativa', 'aprovada']).limit(1).get();
       if (!ativa.empty) {
         return json(res, 409, { ok: false, code: 'ja_assinante', message: 'Este e-mail já possui uma assinatura ativa. Acesse pelo app ou peça um novo link de acesso.' });
       }
@@ -1746,8 +1771,53 @@ async function _handleAppVitrine(req, res) {
   return json(res, 200, { ok: true, edicoes: _vitrineCache.edicoes });
 }
 
+async function _handleAppAcademiaConvite(req, res) {
+  const c = await _identificarChamador(req, res, { soAssinante: true });
+  if (!c) return;
+  const escolha = req.body?.escolha;
+  const ref = db.collection('usuarios').doc(c.uid);
+  const agora = new Date().toISOString();
+  if (escolha === 'adiar') {
+    await ref.update({ 'academia.convite_ultima_exibicao': agora });
+  } else if (escolha === 'recusar') {
+    if ((await ref.get()).data()?.academia?.status === 'membro') {
+      return json(res, 409, { ok: false, message: 'Você já é membro da Academia.' });
+    }
+    await ref.update({ 'academia.status': 'recusado', 'academia.data_recusa': agora });
+  } else {
+    return json(res, 400, { ok: false, message: 'Dados inválidos.' });
+  }
+  return json(res, 200, { ok: true });
+}
+
+async function _handleAppPush(req, res) {
+  const c = await _identificarChamador(req, res, { soAssinante: true });
+  if (!c) return;
+  const b = req.body || {};
+  const FV = admin.firestore.FieldValue;
+  const dados = {};
+  if (typeof b.consentimento === 'boolean') {
+    Object.assign(dados, { push_consentimento: b.consentimento, push_consentimento_em: FV.serverTimestamp() });
+  }
+  const playerId = _txt(b.playerId, 80);
+  if (playerId) {
+    Object.assign(dados, {
+      onesignal_player_id: playerId,
+      onesignal_id: _txt(b.onesignalId, 80) || null,
+      push_opt_in: true,
+      push_opt_in_em: FV.serverTimestamp(),
+      push_plataforma: _txt(b.plataforma, 20) || null,
+    });
+  }
+  if (!Object.keys(dados).length) return json(res, 400, { ok: false, message: 'Dados inválidos.' });
+  await db.collection('usuarios').doc(c.uid).update(dados);
+  return json(res, 200, { ok: true });
+}
+
 async function _handleApp(req, res, acao) {
   try {
+    if (acao === 'app-academia-convite') return await _handleAppAcademiaConvite(req, res);
+    if (acao === 'app-push') return await _handleAppPush(req, res);
     if (acao === 'app-vitrine') return await _handleAppVitrine(req, res);
     if (acao === 'app-token') return await _handleAppToken(req, res);
     if (acao === 'app-registrar-acesso') return await _handleAppRegistrarAcesso(req, res);
@@ -2455,7 +2525,7 @@ export default async function handler(req, res) {
       'quiz-historico', 'quiz-resumo-geral', 'regenerar-token-ativacao', 'admin-enviar-link-acesso', 'solicitar-link-acesso',
       'quiz-iniciar', 'quiz-abandonar',
       'app-registrar-acesso', 'app-reagir', 'app-feedback', 'app-grupos-ativos', 'app-token',
-      'app-vitrine', 'admin-db'
+      'app-vitrine', 'app-academia-convite', 'app-push', 'validar-cupom', 'admin-db'
     ];
 
     if (!acao || !acoesPublicas.includes(acao)) {
@@ -2551,6 +2621,8 @@ export default async function handler(req, res) {
       return _handleGerarCobrancaCancelamento(req, res);
     }
 
+    if (req.method === 'POST' && acao === 'validar-cupom') return _handleValidarCupom(req, res);
+
     // ── POST ?acao=criar-assinatura ────────────────────────────────────────────
     if (req.method === 'POST' && acao === 'criar-assinatura') {
       return _handleCriarAssinatura(req, res);
@@ -2572,7 +2644,7 @@ export default async function handler(req, res) {
     }
 
     // ── POST ?acao=app-* ──────────────────────────────────────────────────────
-    if (req.method === 'POST' && ['app-registrar-acesso', 'app-reagir', 'app-feedback', 'app-grupos-ativos', 'app-token', 'app-vitrine'].includes(acao)) {
+    if (req.method === 'POST' && ['app-registrar-acesso', 'app-reagir', 'app-feedback', 'app-grupos-ativos', 'app-token', 'app-vitrine', 'app-academia-convite', 'app-push'].includes(acao)) {
       return _handleApp(req, res, acao);
     }
 
