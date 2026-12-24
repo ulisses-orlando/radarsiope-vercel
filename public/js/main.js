@@ -3,11 +3,6 @@
    ====================== */
 const db = window.db;
 
-let filtroAvaliacao = "todos";
-let filtroTipoSolicitacao = "todos";
-let filtroPeriodoAvaliacoes = "todos";
-let filtroPerfilAvaliacoes = "todos";
-
 const momentosEnvio = [
   // ——— Entrada e fluxo inicial ———
   { valor: "primeiro_contato", descricao: "📩 Primeiro contato via formulário de captura" },
@@ -47,26 +42,6 @@ const momentosEnvio = [
   { valor: "limite_acesso_trial", descricao: "✍️ Solicitação de acesso trial excedido" },
   { valor: "acesso_trial_recorrente", descricao: "✍️ Solicitação de acesso trial recorrente" }
 ];
-
-function filtrarPerfilAvaliacoes(perfil) {
-  filtroPerfilAvaliacoes = perfil;
-  carregarRelatorioAvaliacoes();
-}
-
-function filtrarPeriodoAvaliacoes(dias) {
-  filtroPeriodoAvaliacoes = dias;
-  carregarRelatorioAvaliacoes();
-}
-
-function filtrarAvaliacoes(tipo) {
-  filtroAvaliacao = tipo;
-  carregarRelatorioAvaliacoes();
-}
-
-function filtrarTipoSolicitacao(tipo) {
-  filtroTipoSolicitacao = tipo;
-  carregarRelatorioAvaliacoes();
-}
 
 function formatarData(dataStr) {
   if (!dataStr) return "-";
@@ -406,53 +381,6 @@ async function montarComboTiposNewsletter() {
       opt.innerText = nome;
       select.appendChild(opt);
     }
-  });
-}
-
-async function carregarRelatorioAvaliacoes() {
-  const tbody = document.getElementById("tabela-avaliacoes");
-  tbody.innerHTML = "";
-
-  const snapshot = await db.collection("usuarios").get();
-
-  snapshot.forEach(async doc => {
-    const usuario = doc.data();
-    const perfil = usuario.tipo_perfil?.toLowerCase() || "indefinido";
-
-    if (filtroPerfilAvaliacoes !== "todos" && perfil !== filtroPerfilAvaliacoes) return;
-
-    const solicitacoes = await db.collection("usuarios")
-      .doc(doc.id)
-      .collection("solicitacoes")
-      .where("avaliacao", "in", filtroAvaliacao === "todos" ? ["positivo", "negativo"] : [filtroAvaliacao])
-      .orderBy("data_solicitacao", "desc")
-      .get();
-
-    solicitacoes.forEach(solicitacao => {
-      const s = solicitacao.data();
-      const tipoSolicitacao = s.tipo?.toLowerCase() || "outros";
-      const dataSolicitacao = new Date(s.data_solicitacao);
-
-      if (filtroTipoSolicitacao !== "todos" && tipoSolicitacao !== filtroTipoSolicitacao) return;
-
-      if (filtroPeriodoAvaliacoes !== "todos") {
-        const diasLimite = parseInt(filtroPeriodoAvaliacoes);
-        const hoje = new Date();
-        const limite = new Date(hoje.getTime() - diasLimite * 24 * 60 * 60 * 1000);
-        if (dataSolicitacao < limite) return;
-      }
-
-      const tr = document.createElement("tr");
-      tr.innerHTML = `
-        <td>${usuario.nome || doc.id}</td>
-        <td>${usuario.tipo_perfil || "-"}</td>
-        <td>${s.tipo}</td>
-        <td>${s.status}</td>
-        <td>${s.avaliacao === "positivo" ? "👍 Positiva" : "👎 Negativa"}</td>
-        <td>${formatarData(s.data_solicitacao)}</td>
-      `;
-      tbody.appendChild(tr);
-    });
   });
 }
 
