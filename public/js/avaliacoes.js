@@ -143,16 +143,10 @@ function filtrarAvaliacoesPorPeriodo(periodo) {
 }
 
 function _aplicarFiltros(lista) {
-  let filtrada = lista.filter(e => e.total > 0);
+  let filtrada = [...lista]; // todas as edições
 
   if (_avaliacoesState.tipoFiltro !== 'todos') {
-    // 🔍 DEBUG: verificar o que está sendo comparado
-    console.log('🔍 Filtro tipo:', _avaliacoesState.tipoFiltro);
-    console.log('🔍 Edições carregadas:', filtrada.map(e => ({ id: e.id, tipoId: e.tipoId, tipoNome: e.tipoNome })));
-    
     filtrada = filtrada.filter(e => e.tipoId === _avaliacoesState.tipoFiltro);
-    
-    console.log('🔍 Após filtro:', filtrada.length, 'edições');
   }
 
   if (_avaliacoesState.periodoFiltro !== 'todos') {
@@ -380,7 +374,7 @@ function _renderTabelaEdicoes(edicoes) {
   if (edicoes.length === 0) {
     return `
       <div style="padding:30px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;text-align:center">
-        <p style="color:#94a3b8;margin:0">Nenhuma edição com avaliações para os filtros selecionados.</p>
+        <p style="color:#94a3b8;margin:0">Nenhuma edição encontrada para os filtros selecionados.</p>
       </div>
     `;
   }
