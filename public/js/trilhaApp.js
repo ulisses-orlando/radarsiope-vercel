@@ -331,7 +331,10 @@
   async function _renderizarVitrine(container) {
     container.innerHTML = '<div class="rs-trilha-loading"><div class="rs-trilha-loading-icon">🗺️</div><div>Carregando a trilha...</div></div>';
     try {
-      const todas = await _buscarTodasEdicoes();
+      const resp = await fetch('/api/pagamentoMP?acao=app-vitrine', { method: 'POST' });
+      const data = await resp.json();
+      if (!resp.ok || !data.ok) throw new Error(data.message || 'HTTP ' + resp.status);
+      const todas = data.edicoes;
       let tipos = [];
       if (window.db) {
         const snap = await window.db.collection('tipo_newsletters').where('is_newsletter', '==', true).get();
