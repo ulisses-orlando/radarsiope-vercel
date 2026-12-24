@@ -42,6 +42,7 @@ Tom híbrido: formal em pontos críticos (LGPD, certificados), amigável no rest
     _uidAtual = user.uid;
 
     try {
+      await window.garantirAuth?.();
       // 1. Ler configuração da Academia
       const configSnap = await window.db
         .collection('config_academia').doc('selos').get();
@@ -426,11 +427,11 @@ Tom híbrido: formal em pontos críticos (LGPD, certificados), amigável no rest
 
   async function _adiar() {
     try {
-      await window.db.collection('usuarios').doc(_uidAtual).set({
-        academia: {
-          convite_ultima_exibicao: new Date().toISOString()
-        }
-      }, { merge: true });
+      const resp = await fetch('/api/pagamentoMP?acao=app-academia-convite', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...window._credApp?.(), escolha: 'adiar' }),
+      });
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
         // ✅ SINCRONIZA COM LOCALSTORAGE
       const sessao = JSON.parse(localStorage.getItem('rs_pwa_session') || '{}');
       if (!sessao.academia) sessao.academia = {};
@@ -454,13 +455,11 @@ Tom híbrido: formal em pontos críticos (LGPD, certificados), amigável no rest
     try {
       const agoraISO = new Date().toISOString();
       
-      // Grava no Firestore
-      await window.db.collection('usuarios').doc(_uidAtual).set({
-        academia: {
-          status: 'recusado',
-          data_recusa: agoraISO
-        }
-      }, { merge: true });
+      const resp = await fetch('/api/pagamentoMP?acao=app-academia-convite', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...window._credApp?.(), escolha: 'recusar' }),
+      });
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
 
       // ✅ SINCRONIZA COM LOCALSTORAGE
       const sessao = JSON.parse(localStorage.getItem('rs_pwa_session') || '{}');

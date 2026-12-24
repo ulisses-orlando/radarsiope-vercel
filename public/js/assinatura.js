@@ -759,55 +759,14 @@ async function carregarTiposNewsletter(preselected = []) {
 async function validarCupom(codigo) {
   if (!codigo) return null;
   try {
-    const snap = await db.collection('cupons').where('codigo', '==', codigo).limit(1).get();
-    if (snap.empty) { mostrarMensagem('Cupom não encontrado.'); return null; }
-    const cupom = snap.docs[0].data();
-    if (cupom.status !== 'ativo') { mostrarMensagem('Cupom inativo.'); return null; }
-
-    // Validação de validade (Brasília UTC-3 fixo)
-    if (cupom.expira_em) {
-      const now = new Date();
-      const utc = now.getTime() + (now.getTimezoneOffset() * 60000);
-      const nowSP = new Date(utc - (3 * 3600000));
-      if (nowSP > cupom.expira_em.toDate()) { mostrarMensagem('Cupom expirado.'); return null; }
-    }
-
-    // Validação de usos (UX apenas - o backend valida novamente)
-    const maxUsos = cupom.max_usos || 0;
-    const usosAtuais = cupom.usos_atuais || 0;
-    let msgUso = null;
-    if (maxUsos > 0) {
-      if (usosAtuais >= maxUsos) { mostrarMensagem('Limite de usos deste cupom foi atingido.'); return null; }
-      msgUso = `Restam apenas ${maxUsos - usosAtuais} uso(s).`;
-    }
-
-    // Validação de plano vinculado (UX — segurança fica no backend)
-    // Se o cupom tem plano_id, o plano selecionado deve ser o mesmo
-    if (cupom.plano_id && _planoAtual) {
-      if (_planoAtual.id !== cupom.plano_id) {
-        // Busca nome real do plano vinculado ao cupom para exibição amigável
-        let nomePlanoVinculado = cupom.plano_id;
-        try {
-          const planoDoc = await db.collection('planos').doc(cupom.plano_id).get();
-          if (planoDoc.exists) nomePlanoVinculado = planoDoc.data().nome || cupom.plano_id;
-        } catch (e) { /* fallback para o id */ }
-        const _cicloNomesCupom = { '1': '1 mês', '3': '3 meses', '6': '6 meses', '12': '12 meses' };
-        const sufixoCiclo = cupom.ciclo_cupom ? ` ${_cicloNomesCupom[String(cupom.ciclo_cupom)] || cupom.ciclo_cupom}` : '';
-        mostrarMensagem(`Este cupom é válido apenas para o plano ${nomePlanoVinculado}${sufixoCiclo}. Selecione o plano correto e tente novamente.`);
-        return null;
-      }
-      // Se o cupom também restringe o ciclo, verifica o ciclo selecionado
-      if (cupom.ciclo_cupom && _planoAtual.cicloSelecionado) {
-        if (String(_planoAtual.cicloSelecionado) !== String(cupom.ciclo_cupom)) {
-          const _cicloNomes = { '1': 'Mensal', '3': 'Trimestral', '6': 'Semestral', '12': 'Anual' };
-          const nomeCiclo = _cicloNomes[String(cupom.ciclo_cupom)] || `${cupom.ciclo_cupom} meses`;
-          mostrarMensagem(`Este cupom é válido apenas para o ciclo ${nomeCiclo}. Selecione o ciclo correto e tente novamente.`);
-          return null;
-        }
-      }
-    }
-
-    return { ...cupom, _id: snap.docs[0].id, msgUso };
+    const resp = await fetch('/api/pagamentoMP?acao=validar-cupom', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ codigo, planId: _planoAtual?.id, cicloMeses: _planoAtual?.cicloSelecionado }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || !data.ok) { mostrarMensagem(data.message || 'Não foi possível validar o cupom.'); return null; }
+    const { restam } = data.cupom;
+    return { ...data.cupom, msgUso: restam != null ? `Restam apenas ${restam} uso(s).` : null };
   } catch (err) {
     console.error('[assinatura] Erro ao validar cupom:', err);
     return null;
@@ -958,30 +917,6 @@ async function criarPedidoBackend(payload) {
   } catch (err) { clearTimeout(timeout); throw err; }
 }
 
-// ─── Prefill a partir do lead ─────────────────────────────────────────────────
-async function prefillFromLead() {
-  if (!_leadIdUrl) return null;
-  try {
-    const doc = await db.collection('leads').doc(_leadIdUrl).get();
-    if (!doc.exists) return null;
-    const lead = doc.data();
-    const set = (id, val) => { if (val && document.getElementById(id)) document.getElementById(id).value = val; };
-    set('nome', lead.nome); set('email', lead.email); set('telefone', lead.telefone);
-    set('whatsapp', lead.whatsapp || lead.telefone); set('perfil', lead.perfil);
-    set('preferencia-contato', lead.preferencia_contato);
-    if (Array.isArray(lead.interesses)) {
-      lead.interesses.forEach(v => {
-        const cb = document.getElementById(`tipo-${v}`) || document.querySelector(`#grupo-newsletters input[value="${v}"]`);
-        if (cb) cb.checked = true;
-      });
-    }
-    _mostrarWhatsappOptin();
-    const st = document.getElementById('status-envio');
-    if (st) { st.textContent = '✅ Dados preenchidos a partir do seu cadastro.'; st.style.color = '#16a34a'; }
-    return lead;
-  } catch (err) { console.error('[assinatura] Erro ao buscar lead:', err); return null; }
-}
-
 // ─── Validações do formulário ─────────────────────────────────────────────────
 function clearErrors() {
   document.querySelectorAll('#form-assinatura .field-error').forEach(el => {
@@ -1044,20 +979,6 @@ async function processarEnvioAssinatura(e) {
   if (!tiposSelecionados.length) { mostrarMensagem('Selecione pelo menos um tipo de newsletter.'); temErro = true; }
   if (!_planoAtual) { mostrarMensagem('Selecione um plano.'); temErro = true; }
   if (temErro) return;
-
-  // Verifica assinatura ativa existente
-  try {
-    const exSnap = await db.collection('usuarios').where('email', '==', email.toLowerCase()).limit(1).get();
-    if (!exSnap.empty) {
-      const uid = exSnap.docs[0].id;
-      const assSnap = await db.collection('usuarios').doc(uid).collection('assinaturas')
-        .where('status', 'in', ['ativa', 'aprovada']).get();
-      if (!assSnap.empty) {
-        mostrarMensagem('Você já possui uma assinatura ativa. Acesse a Área do Assinante.');
-        return;
-      }
-    }
-  } catch (err) { console.warn('[assinatura] Verificação de ativo falhou:', err); }
 
   let dadosUf = null;
   try {
@@ -1140,18 +1061,8 @@ async function initAssinatura() {
     this.value = v;
   });
 
-  let leadPreload = null;
-  if (_leadIdUrl) {
-    try {
-      const d = await db.collection('leads').doc(_leadIdUrl).get();
-      if (d.exists) leadPreload = d.data();
-    } catch (e) { }
-  }
-
   window.validarUfMunicipio = await inserirCamposUfMunicipio(
-    document.getElementById('campo-uf-municipio'),
-    leadPreload?.cod_uf || '',
-    leadPreload?.cod_municipio || ''
+    document.getElementById('campo-uf-municipio')
   );
 
   if (_planIdUrl) {
@@ -1162,7 +1073,6 @@ async function initAssinatura() {
     await carregarListaPlanos();
     await carregarTiposNewsletter([]);
   }
-  await prefillFromLead();
 
   document.getElementById('aplicar-cupom')?.addEventListener('click', async () => {
     const codigo = document.getElementById('cupom')?.value.trim();

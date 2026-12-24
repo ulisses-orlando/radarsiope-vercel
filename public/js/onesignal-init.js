@@ -158,15 +158,15 @@ async function _salvarPlayerId() {
     if (!user?.uid) return;
 
     if (user.segmento === 'assinante' && user.assinaturaId) {
-      // Assinante → Firestore
-      const db = window.db;
-      if (!db) return;
-      await db.collection('usuarios').doc(user.uid).update({
-        onesignal_player_id:    subscriptionId,  // subscription ID (usado na API v1)
-        onesignal_id:           onesignalId || null, // user ID (para referência)
-        push_opt_in:            true,
-        push_opt_in_em:         firebase.firestore.FieldValue.serverTimestamp(),
-        push_plataforma:        _detectarPlataforma(),
+      // Assinante → servidor
+      await fetch('/api/pagamentoMP?acao=app-push', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...window._credApp?.(),
+          playerId: subscriptionId,
+          onesignalId,
+          plataforma: _detectarPlataforma(),
+        }),
       });
     } else {
       // Lead → Supabase via API
@@ -192,13 +192,11 @@ async function _registrarConsentimento(aceito) {
   if (!user?.uid) return;
 
   if (user.segmento === 'assinante') {
-    // Assinante → Firestore
-    const db = window.db;
-    if (!db) return;
+    // Assinante → servidor
     try {
-      await db.collection('usuarios').doc(user.uid).update({
-        push_consentimento:    aceito,
-        push_consentimento_em: firebase.firestore.FieldValue.serverTimestamp(),
+      await fetch('/api/pagamentoMP?acao=app-push', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...window._credApp?.(), consentimento: aceito }),
       });
     } catch (e) { /* não crítico */ }
 
