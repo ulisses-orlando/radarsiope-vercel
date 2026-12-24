@@ -25,6 +25,7 @@ let _avaliacoesState = {
   periodoFiltro: 'todos',
   todasEdicoes: [],      // cache das edições carregadas
   tiposMap: {},          // id -> nome dos tipos
+  tiposCombo: null,      // Map: nome normalizado -> nome de exibição
   graficoPizza: null,
   graficoBarras: null,
 };
@@ -73,13 +74,15 @@ async function carregarRelatorioAvaliacoes() {
         s + (Number(reactions[n.key]) || 0) * n.peso, 0);
       const media = total > 0 ? somaPonderada / total : 0;
       const dataPub = d.data_publicacao?.toDate ? d.data_publicacao.toDate() : null;
+      const tipoNome = _avaliacoesState.tiposMap[d.tipo] || d.tipo || '-';
 
       return {
         id: doc.id,
         edicao: d.edicao || d.numero || '-',
         titulo: d.titulo || '(sem título)',
         tipoId: d.tipo || '',
-        tipoNome: _avaliacoesState.tiposMap[d.tipo] || d.tipo || '-',
+        tipoNome,
+        tipoNomeNorm: tipoNome.trim().toLowerCase(), // 🔑 chave de dedup e filtro
         classificacao: d.classificacao || 'Básica',
         dataPublicacao: dataPub,
         reactions,
@@ -103,19 +106,27 @@ function _popularComboTipos() {
   const select = document.getElementById('filtro-tipo-avaliacoes');
   if (!select || select.options.length > 1) return;
 
-  const tiposUnicos = new Map();
+  // 🔑 Deduplica pelo NOME resolvido (não pelo ID bruto),
+  // pois dados antigos gravam tipo como ID e dados novos como nome (ou vice-versa)
+  const tiposUnicos = new Map(); // norm -> nome de exibição
   _avaliacoesState.todasEdicoes.forEach(e => {
-    if (e.tipoId && e.tipoNome && e.tipoNome !== '-') {
-      tiposUnicos.set(e.tipoId, e.tipoNome);
+    if (e.tipoNomeNorm && e.tipoNome !== '-') {
+      if (!tiposUnicos.has(e.tipoNomeNorm)) {
+        tiposUnicos.set(e.tipoNomeNorm, e.tipoNome);
+      }
     }
   });
 
-  tiposUnicos.forEach((nome, id) => {
-    const opt = document.createElement('option');
-    opt.value = id;
-    opt.textContent = nome;
-    select.appendChild(opt);
-  });
+  _avaliacoesState.tiposCombo = tiposUnicos; // guarda p/ exibir o nome no PDF
+
+  [...tiposUnicos.entries()]
+    .sort((a, b) => a[1].localeCompare(b[1], 'pt-BR'))
+    .forEach(([norm, nome]) => {
+      const opt = document.createElement('option');
+      opt.value = norm;
+      opt.textContent = nome;
+      select.appendChild(opt);
+    });
 }
 
 /* ═══════════════════════════════════════════════════════════
@@ -135,7 +146,8 @@ function _aplicarFiltros(lista) {
   let filtrada = lista.filter(e => e.total > 0); // só edições com avaliações
 
   if (_avaliacoesState.tipoFiltro !== 'todos') {
-    filtrada = filtrada.filter(e => e.tipoId === _avaliacoesState.tipoFiltro);
+    // 🔑 compara pelo nome normalizado: pega edições com tipo gravado como ID E como nome
+    filtrada = filtrada.filter(e => e.tipoNomeNorm === _avaliacoesState.tipoFiltro);
   }
 
   if (_avaliacoesState.periodoFiltro !== 'todos') {
@@ -579,7 +591,7 @@ function exportarAvaliacoesPDF() {
       <h1>⭐ Relatório de Avaliações — Radar SIOPE</h1>
       <p style="color:#64748b;font-size:12px">
         Gerado em ${new Date().toLocaleString('pt-BR')} ·
-        Filtros: tipo = ${_avaliacoesState.tipoFiltro === 'todos' ? 'Todos' : (_avaliacoesState.tiposMap[_avaliacoesState.tipoFiltro] || _avaliacoesState.tipoFiltro)} ·
+        Filtros: tipo = ${_avaliacoesState.tipoFiltro === 'todos' ? 'Todos' : (_avaliacoesState.tiposCombo?.get(_avaliacoesState.tipoFiltro) || _avaliacoesState.tipoFiltro)} ·
         período = ${_avaliacoesState.periodoFiltro === 'todos' ? 'Todos' : 'Últimos ' + _avaliacoesState.periodoFiltro + ' dias'}
       </p>
       <div class="resumo">
