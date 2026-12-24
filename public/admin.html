@@ -613,7 +613,7 @@
       <span id="badge-usuarios" style="display:none;background:#e53e3e;color:#fff;
         border-radius:10px;padding:1px 7px;font-size:11px;font-weight:700;margin-left:6px">0</span>
     </button>
-    <button onclick="abrirTab('relatorio-avaliacoes')">🗳️ Relatório de Avaliações</button>
+    <button onclick="mostrarSecaoAvaliacoes()" data-secao="avaliacoes">⭐ Avaliações das Edições</button>
     <button onclick="abrirTab('feedbacks')" id="btn-tab-feedbacks">
       💬 Feedbacks
       <span id="badge-feedbacks" style="display:none;background:#e53e3e;color:#fff;
@@ -2194,57 +2194,34 @@
 
     </section>
 
-    <section id="relatorio-avaliacoes" class="card">
-      <h3>🗳️ Relatório de Avaliações de Atendimento</h3>
-
-      <div style="margin-bottom:10px;">
-        <div style="margin-bottom:6px;">
-          <strong>Filtrar por avaliação:</strong><br>
-          <button onclick="filtrarAvaliacoes('todos')">Todos</button>
-          <button onclick="filtrarAvaliacoes('positivo')">👍 Positiva</button>
-          <button onclick="filtrarAvaliacoes('negativo')">👎 Negativa</button>
-        </div>
-
-        <div style="margin-top:10px;">
-          <strong>Filtrar por tipo:</strong><br>
-          <button onclick="filtrarTipoSolicitacao('todos')">Todos</button>
-          <button onclick="filtrarTipoSolicitacao('consultoria')">Consultoria</button>
-          <button onclick="filtrarTipoSolicitacao('treinamento')">Treinamento</button>
-          <button onclick="filtrarTipoSolicitacao('newsletters')">Newsletters</button>
-          <button onclick="filtrarTipoSolicitacao('outros')">Outros</button>
-        </div>
-        <div style="margin-top:10px;">
-          <strong>Filtrar por período:</strong><br>
-          <button onclick="filtrarPeriodoAvaliacoes('todos')">Todos</button>
-          <button onclick="filtrarPeriodoAvaliacoes('7')">Últimos 7 dias</button>
-          <button onclick="filtrarPeriodoAvaliacoes('30')">Últimos 30 dias</button>
-          <button onclick="filtrarPeriodoAvaliacoes('90')">Últimos 90 dias</button>
-        </div>
-      </div>
-      <div style="margin-top:10px;">
-        <strong>Filtrar por perfil:</strong><br>
-        <button onclick="filtrarPerfilAvaliacoes('todos')">Todos</button>
-        <button onclick="filtrarPerfilAvaliacoes('secretario')">Secretário</button>
-        <button onclick="filtrarPerfilAvaliacoes('tecnico')">Técnico</button>
-        <button onclick="filtrarPerfilAvaliacoes('contador')">Contador</button>
-        <button onclick="filtrarPerfilAvaliacoes('pesquisador')">Pesquisador</button>
-        <button onclick="filtrarPerfilAvaliacoes('cacs')">CACS</button>
-        <button onclick="filtrarPerfilAvaliacoes('cidadao')">Cidadão</button>
+    <section id="secao-avaliacoes-newsletters" style="display:none;padding:20px">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;flex-wrap:wrap;gap:10px">
+        <h2 style="margin:0;color:#0A3D62">⭐ Relatório de Avaliações das Edições</h2>
+        <button onclick="carregarRelatorioAvaliacoes()" style="padding:8px 14px;background:#0A3D62;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600">🔄 Atualizar</button>
       </div>
 
-      <table style="margin-top:10px">
-        <thead>
-          <tr>
-            <th>Usuário</th>
-            <th>Perfil</th>
-            <th>Tipo</th>
-            <th>Status</th>
-            <th>Avaliação</th>
-            <th>Data</th>
-          </tr>
-        </thead>
-        <tbody id="tabela-avaliacoes"></tbody>
-      </table>
+      <!-- FILTROS -->
+      <div style="display:flex;gap:12px;margin-bottom:18px;flex-wrap:wrap;padding:14px;background:#fff;border:1px solid #e2e8f0;border-radius:10px">
+        <div style="flex:1;min-width:200px">
+          <label style="font-size:11px;color:#64748b;text-transform:uppercase;font-weight:700;display:block;margin-bottom:4px">Tipo de newsletter</label>
+          <select id="filtro-tipo-avaliacoes" onchange="filtrarAvaliacoesPorTipo(this.value)" style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px">
+            <option value="todos">Todos os tipos</option>
+          </select>
+        </div>
+        <div style="flex:1;min-width:200px">
+          <label style="font-size:11px;color:#64748b;text-transform:uppercase;font-weight:700;display:block;margin-bottom:4px">Período</label>
+          <select id="filtro-periodo-avaliacoes" onchange="filtrarAvaliacoesPorPeriodo(this.value)" style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px">
+            <option value="todos">Todo o período</option>
+            <option value="7">Últimos 7 dias</option>
+            <option value="30">Últimos 30 dias</option>
+            <option value="90">Últimos 90 dias</option>
+            <option value="365">Últimos 12 meses</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- CONTAINER DINÂMICO (cards + gráficos + tabela) -->
+      <div id="avaliacoes-container"></div>
     </section>
 
     <!-- Painel  -->
@@ -2574,6 +2551,9 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/2.4.0/purify.min.js"></script>
   <script src="js/TemplatesNewsletter.js"></script>
 
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="js/avaliacoes.js"></script>
+
   <script>
     //    function closeModal(id) { document.getElementById(id).classList.remove('show'); document.getElementById(id).setAttribute('aria-hidden', 'true'); }
     //function openModal(id) { document.getElementById(id).classList.add('show'); document.getElementById(id).setAttribute('aria-hidden', 'false'); }
@@ -2684,9 +2664,9 @@
         document.getElementById("detalhes-relatorio-usuario").innerHTML = "";
         gerarRelatorioPorUsuario();
       }
-      else if (tabId === 'relatorio-avaliacoes') {
+/*       else if (tabId === 'relatorio-avaliacoes') {
         carregarRelatorioAvaliacoes();
-      }
+      } */
       else if (tabId === 'votacoes-temas') {
         carregarPainelVotacoesTemas();
       }
