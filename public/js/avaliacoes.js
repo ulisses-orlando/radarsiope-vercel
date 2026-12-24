@@ -114,20 +114,27 @@ async function carregarRelatorioAvaliacoes() {
   }
 }
 
-function _popularComboTipos() {
-  const select = document.getElementById('filtro-tipo-avaliacoes');
-  if (!select) return;
+function _aplicarFiltros(lista) {
+  let filtrada = lista.filter(e => e.total > 0);
 
-  // 🔑 Limpa opções anteriores (mantém apenas "Todos os tipos")
-  select.innerHTML = '<option value="todos">Todos os tipos</option>';
+  if (_avaliacoesState.tipoFiltro !== 'todos') {
+    // 🔍 DEBUG: verificar o que está sendo comparado
+    console.log('🔍 Filtro tipo:', _avaliacoesState.tipoFiltro);
+    console.log('🔍 Edições carregadas:', filtrada.map(e => ({ id: e.id, tipoId: e.tipoId, tipoNome: e.tipoNome })));
+    
+    filtrada = filtrada.filter(e => e.tipoId === _avaliacoesState.tipoFiltro);
+    
+    console.log('🔍 Após filtro:', filtrada.length, 'edições');
+  }
 
-  // Popula com IDs corretos
-  _avaliacoesState.tiposNewsletter.forEach(t => {
-    const opt = document.createElement('option');
-    opt.value = t.id;
-    opt.textContent = t.nome;
-    select.appendChild(opt);
-  });
+  if (_avaliacoesState.periodoFiltro !== 'todos') {
+    const dias = parseInt(_avaliacoesState.periodoFiltro);
+    const limite = new Date();
+    limite.setDate(limite.getDate() - dias);
+    filtrada = filtrada.filter(e => e.dataPublicacao && e.dataPublicacao >= limite);
+  }
+
+  return filtrada;
 }
 /* ═══════════════════════════════════════════════════════════
    APLICAÇÃO DE FILTROS
