@@ -2499,6 +2499,50 @@ async function _handleQuizResumoGeral(req, res) {
   }
 }
 
+// ─── GET: detalhes de uma edição (perguntas + tentativas) ────────────────────
+// Usado pelo quizResumo.js para abrir a revisão sem precisar carregar a edição.
+// Reaproveita _montarHistoricoQuiz (que já calcula revisao_liberada) e busca
+// as perguntas completas da newsletter.
+async function _handleQuizDetalhesEdicao(req, res) {
+  if (req.method !== 'GET') return json(res, 405, { ok: false, message: 'Método não permitido.' });
+  const { uid, newsletter_id } = req.query || {};
+  if (!uid || !newsletter_id) {
+    return json(res, 400, { ok: false, message: 'uid e newsletter_id são obrigatórios.' });
+  }
+
+  try {
+    // 1. Buscar a newsletter para extrair as perguntas
+    const newsSnap = await db.collection('newsletters').doc(newsletter_id).get();
+    if (!newsSnap.exists) {
+      return json(res, 404, { ok: false, message: 'Edição não encontrada.' });
+    }
+    const newsData = newsSnap.data();
+    const perguntas = newsData?.quiz?.perguntas || [];
+
+    // 2. Buscar as tentativas do usuário (mesma lógica do quiz-historico)
+    const tentativas_max = newsData?.quiz?.tentativas_max ?? 3;
+    const snap = await db
+      .collection('usuarios').doc(uid)
+      .collection('quiz_resultados')
+      .where('newsletter_id', '==', newsletter_id)
+      .get();
+
+    const historico = _montarHistoricoQuiz(snap.docs, tentativas_max);
+
+    return json(res, 200, {
+      ok: true,
+      perguntas,
+      tentativas: historico.tentativas,
+      tentativas_total: historico.tentativas_total,
+      tentativas_max: historico.tentativas_max,
+      revisao_liberada: historico.revisao_liberada
+    });
+  } catch (err) {
+    console.error('[quiz-detalhes-edicao] Erro:', err.message);
+    return json(res, 500, { ok: false, message: 'Erro interno ao buscar detalhes da edição.' });
+  }
+}
+
 // ─── Handler principal ────────────────────────────────────────────────────────
 export default async function handler(req, res) {
   try {
@@ -2522,7 +2566,7 @@ export default async function handler(req, res) {
       'painel-cancelamento-simular', 'painel-cancelamento-solicitar', 'criar-pedido',
       'status-pedido', 'ativar-sessao', 'validar-sessao',
       'encerrar-sessao', 'gerar-cobranca-cancelamento', 'salvar-quiz', 
-      'quiz-historico', 'quiz-resumo-geral', 'regenerar-token-ativacao', 'admin-enviar-link-acesso', 'solicitar-link-acesso',
+      'quiz-historico', 'quiz-resumo-geral','quiz-detalhes-edicao', 'regenerar-token-ativacao', 'admin-enviar-link-acesso', 'solicitar-link-acesso',
       'quiz-iniciar', 'quiz-abandonar',
       'app-registrar-acesso', 'app-reagir', 'app-feedback', 'app-grupos-ativos', 'app-token',
       'app-vitrine', 'app-academia-convite', 'app-push', 'validar-cupom', 'admin-db'
@@ -2591,6 +2635,11 @@ export default async function handler(req, res) {
     // ── GET ?acao=quiz-resumo-geral ───────────────────────────────────────
     if (req.method === 'GET' && acao === 'quiz-resumo-geral') {
       return _handleQuizResumoGeral(req, res);
+    }
+
+    // ── GET ?acao=quiz-detalhes-edicao ─────────────────────────────────────
+    if (req.method === 'GET' && acao === 'quiz-detalhes-edicao') {
+      return _handleQuizDetalhesEdicao(req, res);
     }
 
     // ── POST ?acao=salvar-quiz ────────────────────────────────────────────
