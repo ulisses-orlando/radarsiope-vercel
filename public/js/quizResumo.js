@@ -268,9 +268,16 @@ async function _abrirRevisaoDaEdicao(uid, newsletterId) {
     // Ordena tentativas: mais antiga primeiro (índice 0 = 1ª tentativa)
     const tentativasOrdenadas = [...detalhes.tentativas].reverse();
     
-    // ✅ CORREÇÃO: usa a tentativa aprovada (ou a última finalizada) em vez da 1ª tentativa
+    // ✅ CORREÇÃO: encontrar a tentativa aprovada (ou a última finalizada)
     const tentativaAprovada = tentativasOrdenadas.find(t => t.aprovado && t.status === 'finalizada') 
-                              || tentativasOrdenadas[tentativasOrdenadas.length - 1];
+                              || tentativasOrdenadas.filter(t => t.status === 'finalizada').pop();
+    
+    if (!tentativaAprovada) {
+      alert('Nenhuma tentativa finalizada encontrada.');
+      return;
+    }
+    
+    // Calcula o número da tentativa (posição no array ordenado + 1)
     const numeroTentativa = tentativasOrdenadas.indexOf(tentativaAprovada) + 1;
     
     // Reaproveita o modal do quizApp
