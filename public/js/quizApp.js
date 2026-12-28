@@ -621,108 +621,140 @@ function _abrirModalHistorico() {
 // MODAL DE REVISÃO DE RESPOSTAS
 // ────────────────────────────────────────────────────────────────────────
 
-function _abrirModalRevisao(tentativa, numero) {
-    document.getElementById('rs-quiz-revisao-overlay')?.remove();
-
-    const perguntas = Array.isArray(_config?.perguntas) ? _config.perguntas : [];
-    const detalhes  = Array.isArray(tentativa?.detalhes) ? tentativa.detalhes : [];
-
-    const itens = detalhes.map((d, pos) => {
-        // Cruza por pergunta_id (mesma regra da gravação: id, ou índice se não houver id).
-        // Gabarito vem do _config; a alternativa escolhida vem da tentativa gravada.
-        let p = perguntas.find((q, k) => String(q.id || k) === String(d.pergunta_id));
-        // Tentativas antigas foram gravadas com ids que o admin regenerava a cada salvamento:
-        // se o id não casa e a contagem bate, cruza pela posição.
-        if (!p && perguntas.length === detalhes.length) p = perguntas[pos];
-        if (!p) return { p: null };
-        const correta     = parseInt(p.correta);
-        const selecionada = parseInt(d.resposta_selecionada);
-        return { p, correta, selecionada, acertou: selecionada === correta };
-    });
-    const erros = itens.filter(it => it.p && !it.acertou).length;
-
-    const htmlItens = itens.map((it, n) => {
-        if (!it.p) {
-            return `
-                <div class="rs-quiz-rev-item" data-acertou="1">
-                    <div class="rs-quiz-rev-topo"><span class="rs-quiz-rev-num">Pergunta ${n + 1}</span></div>
-                    <div class="rs-quiz-explicacao">Esta pergunta não está mais disponível para revisão.</div>
-                </div>`;
-        }
-        const { p, correta, selecionada, acertou } = it;
-        const alternativas = (p.alternativas || []).map((alt, idx) => {
-            let cls = '', tag = '';
-            if (idx === correta) {
-                cls = 'rs-quiz-correta';
-                tag = idx === selecionada ? 'Sua resposta · certa' : 'Resposta certa';
-            } else if (idx === selecionada) {
-                cls = 'rs-quiz-errada';
-                tag = 'Sua resposta';
-            }
-            return `
-                <button type="button" class="rs-quiz-opcao-btn ${cls}" disabled>
-                    <span class="rs-quiz-opcao-letra">${String.fromCharCode(65 + idx)}</span>
-                    <span class="rs-quiz-opcao-texto">${alt}</span>
-                    ${tag ? `<span class="rs-quiz-rev-tag">${tag}</span>` : ''}
-                </button>`;
-        }).join('');
-        return `
-            <div class="rs-quiz-rev-item" data-acertou="${acertou ? '1' : '0'}">
-                <div class="rs-quiz-rev-topo">
-                    <span class="rs-quiz-rev-num">Pergunta ${n + 1}</span>
-                    <span class="rs-quiz-rev-resultado ${acertou ? 'ok' : 'erro'}">${acertou ? '✅ Acertou' : '❌ Errou'}</span>
-                </div>
-                <div class="rs-quiz-texto">${p.pergunta}</div>
-                <div class="rs-quiz-opcoes">${alternativas}</div>
-                ${p.explicacao ? `<div class="rs-quiz-explicacao"><strong>💡 Explicação:</strong> ${p.explicacao}</div>` : ''}
-            </div>`;
+// ────────────────────────────────────────────────────────────────────────
+// MODAL DE REVISÃO DE RESPOSTAS (adaptada para receber perguntas externas)
+// ────────────────────────────────────────────────────────────────────────
+function _abrirModalRevisao(tentativa, numero, perguntasExternas = null, todasTentativas = null) {
+  document.getElementById('rs-quiz-revisao-overlay')?.remove();
+  
+  // Usa perguntas externas (do backend) ou fallback para _config
+  const perguntas = perguntasExternas || (Array.isArray(_config?.perguntas) ? _config.perguntas : []);
+  const detalhes  = Array.isArray(tentativa?.detalhes) ? tentativa.detalhes : [];
+  
+  const itens = detalhes.map((d, pos) => {
+    let p = perguntas.find((q, k) => String(q.id || k) === String(d.pergunta_id));
+    if (!p && perguntas.length === detalhes.length) p = perguntas[pos];
+    if (!p) return { p: null };
+    const correta     = parseInt(p.correta);
+    const selecionada = parseInt(d.resposta_selecionada);
+    return { p, correta, selecionada, acertou: selecionada === correta };
+  });
+  
+  const erros = itens.filter(it => it.p && !it.acertou).length;
+  const htmlItens = itens.map((it, n) => {
+    if (!it.p) {
+      return `
+        <div class="rs-quiz-rev-item" data-acertou="1">
+          <div class="rs-quiz-rev-topo"><span class="rs-quiz-rev-num">Pergunta ${n + 1}</span></div>
+          <div class="rs-quiz-explicacao">Esta pergunta não está mais disponível para revisão.</div>
+        </div>`;
+    }
+    const { p, correta, selecionada, acertou } = it;
+    const alternativas = (p.alternativas || []).map((alt, idx) => {
+      let cls = '', tag = '';
+      if (idx === correta) {
+        cls = 'rs-quiz-correta';
+        tag = idx === selecionada ? 'Sua resposta · certa' : 'Resposta certa';
+      } else if (idx === selecionada) {
+        cls = 'rs-quiz-errada';
+        tag = 'Sua resposta';
+      }
+      return `
+        <button type="button" class="rs-quiz-opcao-btn ${cls}" disabled>
+          <span class="rs-quiz-opcao-letra">${String.fromCharCode(65 + idx)}</span>
+          <span class="rs-quiz-opcao-texto">${alt}</span>
+          ${tag ? `<span class="rs-quiz-rev-tag">${tag}</span>` : ''}
+        </button>`;
     }).join('');
-
-    const overlay = document.createElement('div');
-    overlay.id = 'rs-quiz-revisao-overlay';
-    overlay.className = 'rs-quiz-overlay';
-    overlay.innerHTML = `
-        <div class="rs-quiz-modal" role="dialog" aria-modal="true" aria-label="Revisão das respostas">
-            <header id="rs-quiz-header">
-                <div class="rs-quiz-header-left">
-                    <span class="rs-quiz-badge">Quiz</span>
-                    <span>Revisão · ${numero}ª tentativa</span>
-                </div>
-                <button id="rs-quiz-hist-fechar" aria-label="Fechar">✕</button>
-            </header>
-            <div id="rs-quiz-body">
-                <div class="rs-quiz-rev-filtros">
-                    <button type="button" class="rs-quiz-rev-filtro ativo" data-filtro="todas">Todas (${itens.length})</button>
-                    <button type="button" class="rs-quiz-rev-filtro" data-filtro="erradas" ${erros === 0 ? 'disabled' : ''}>Só as que errei (${erros})</button>
-                </div>
-                ${htmlItens}
-            </div>
-            <footer id="rs-quiz-footer" style="display:flex;">
-                <button id="rs-quiz-hist-ok" type="button">Voltar</button>
-            </footer>
+    return `
+      <div class="rs-quiz-rev-item" data-acertou="${acertou ? '1' : '0'}">
+        <div class="rs-quiz-rev-topo">
+          <span class="rs-quiz-rev-num">Pergunta ${n + 1}</span>
+          <span class="rs-quiz-rev-resultado ${acertou ? 'ok' : 'erro'}">${acertou ? '✅ Acertou' : '❌ Errou'}</span>
         </div>
-    `;
-
-    document.body.appendChild(overlay);
-    document.body.style.overflow = 'hidden';
-
-    const fechar = () => {
-        overlay.remove();
-        document.body.style.overflow = '';
+        <div class="rs-quiz-texto">${p.pergunta}</div>
+        <div class="rs-quiz-opcoes">${alternativas}</div>
+        ${p.explicacao ? `<div class="rs-quiz-explicacao"><strong>💡 Explicação:</strong> ${p.explicacao}</div>` : ''}
+      </div>`;
+  }).join('');
+  
+  // Navegação entre tentativas
+  const temNavegacao = todasTentativas && todasTentativas.length > 1;
+  const idxAtual = todasTentativas ? todasTentativas.findIndex(t => t === tentativa) : 0;
+  const podeIrAnterior = temNavegacao && idxAtual < todasTentativas.length - 1;
+  const podeIrProximo  = temNavegacao && idxAtual > 0;
+  
+  const overlay = document.createElement('div');
+  overlay.id = 'rs-quiz-revisao-overlay';
+  overlay.className = 'rs-quiz-overlay';
+  overlay.innerHTML = `
+    <div class="rs-quiz-modal" role="dialog" aria-modal="true" aria-label="Revisão das respostas">
+      <header id="rs-quiz-header">
+        <div class="rs-quiz-header-left">
+          <span class="rs-quiz-badge">Quiz</span>
+          <span>Revisão · ${numero}ª tentativa</span>
+        </div>
+        <div style="display:flex;gap:8px;">
+          ${temNavegacao ? `
+            <button type="button" id="rs-quiz-rev-anterior" aria-label="Tentativa anterior" 
+              ${!podeIrAnterior ? 'disabled' : ''} 
+              style="background:rgba(255,255,255,0.06);border:none;color:#94a3b8;width:30px;height:30px;border-radius:50%;cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:14px;">←</button>
+            <button type="button" id="rs-quiz-rev-proximo" aria-label="Próxima tentativa" 
+              ${!podeIrProximo ? 'disabled' : ''} 
+              style="background:rgba(255,255,255,0.06);border:none;color:#94a3b8;width:30px;height:30px;border-radius:50%;cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:14px;">→</button>
+          ` : ''}
+          <button id="rs-quiz-hist-fechar" aria-label="Fechar">✕</button>
+        </div>
+      </header>
+      <div id="rs-quiz-body">
+        <div class="rs-quiz-rev-filtros">
+          <button type="button" class="rs-quiz-rev-filtro ativo" data-filtro="todas">Todas (${itens.length})</button>
+          <button type="button" class="rs-quiz-rev-filtro" data-filtro="erradas" ${erros === 0 ? 'disabled' : ''}>Só as que errei (${erros})</button>
+        </div>
+        ${htmlItens}
+      </div>
+      <footer id="rs-quiz-footer" style="display:flex;">
+        <button id="rs-quiz-hist-ok" type="button">Voltar</button>
+      </footer>
+    </div>
+  `;
+  
+  document.body.appendChild(overlay);
+  document.body.style.overflow = 'hidden';
+  
+  const fechar = () => {
+    overlay.remove();
+    document.body.style.overflow = '';
+  };
+  
+  document.getElementById('rs-quiz-hist-fechar').addEventListener('click', fechar);
+  document.getElementById('rs-quiz-hist-ok').addEventListener('click', () => { fechar(); _abrirModalHistorico(); });
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) fechar(); });
+  
+  // Navegação entre tentativas
+  if (temNavegacao) {
+    const nav = (direcao) => {
+      const novoIdx = idxAtual + direcao;
+      if (novoIdx < 0 || novoIdx >= todasTentativas.length) return;
+      const novaTentativa = todasTentativas[novoIdx];
+      const novoNumero = todasTentativas.length - novoIdx;
+      fechar();
+      _abrirModalRevisao(novaTentativa, novoNumero, perguntasExternas, todasTentativas);
     };
-    document.getElementById('rs-quiz-hist-fechar').addEventListener('click', fechar);
-    document.getElementById('rs-quiz-hist-ok').addEventListener('click', () => { fechar(); _abrirModalHistorico(); });
-    overlay.addEventListener('click', (e) => { if (e.target === overlay) fechar(); });
-
-    overlay.querySelectorAll('.rs-quiz-rev-filtro').forEach(btn => {
-        btn.addEventListener('click', () => {
-            const soErradas = btn.dataset.filtro === 'erradas';
-            overlay.querySelectorAll('.rs-quiz-rev-filtro').forEach(b => b.classList.toggle('ativo', b === btn));
-            overlay.querySelectorAll('.rs-quiz-rev-item').forEach(el => {
-                el.style.display = (soErradas && el.dataset.acertou === '1') ? 'none' : '';
-            });
-        });
+    document.getElementById('rs-quiz-rev-anterior')?.addEventListener('click', () => nav(-1));
+    document.getElementById('rs-quiz-rev-proximo')?.addEventListener('click', () => nav(1));
+  }
+  
+  // Filtros
+  overlay.querySelectorAll('.rs-quiz-rev-filtro').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const soErradas = btn.dataset.filtro === 'erradas';
+      overlay.querySelectorAll('.rs-quiz-rev-filtro').forEach(b => b.classList.toggle('ativo', b === btn));
+      overlay.querySelectorAll('.rs-quiz-rev-item').forEach(el => {
+        el.style.display = (soErradas && el.dataset.acertou === '1') ? 'none' : '';
+      });
     });
+  });
 }
 
 // ────────────────────────────────────────────────────────────────────────
@@ -1080,6 +1112,7 @@ window.QuizManager = {
     destruir,
     jaConcluiu,
     getEstatisticas,
+    abrirModalRevisao: _abrirModalRevisao, 
     _getState:     () => _state,
     _getConfig:    () => _config,
     _getHistorico: () => _historico

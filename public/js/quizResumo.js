@@ -20,24 +20,26 @@ const MAX_EDICOES_VISIVEIS = 10;
 // PÚBLICO
 // ────────────────────────────────────────────────────────────────────────
 async function renderizar(containerId, uid) {
-    const container = document.getElementById(containerId);
-    if (!container) return;
-    if (!uid) { container.innerHTML = ''; return; }
-    
-    injetarEstilosCSS();
-    _renderizarSkeleton(container);
-    
-    let resumo;
-    try {
-        resumo = await _buscarResumoGeral(uid);
-    } catch (e) {
-        console.warn('[QuizResumo] Falha ao buscar resumo geral:', e);
-        container.innerHTML = `<p class="rs-quiz-resumo-erro">Não foi possível carregar seu desempenho no quiz agora.</p>`;
-        return;
-    }
-    // cache local: elimina o refetch em "Ver todas"
-    container._rsQuizResumoCache = resumo;
-    _renderizarResumo(container, resumo);
+  const container = document.getElementById(containerId);
+  if (!container) return;
+  if (!uid) { container.innerHTML = ''; return; }
+  
+  container._rsQuizResumoUid = uid;  // ← NOVO: armazena uid para uso posterior
+  
+  injetarEstilosCSS();
+  _renderizarSkeleton(container);
+  
+  let resumo;
+  try {
+    resumo = await _buscarResumoGeral(uid);
+  } catch (e) {
+    console.warn('[QuizResumo] Falha ao buscar resumo geral:', e);
+    container.innerHTML = `<p class="rs-quiz-resumo-erro">Não foi possível carregar seu desempenho no quiz agora.</p>`;
+    return;
+  }
+  
+  container._rsQuizResumoCache = resumo;
+  _renderizarResumo(container, resumo);
 }
 
 // ────────────────────────────────────────────────────────────────────────
@@ -65,114 +67,127 @@ function _renderizarSkeleton(container) {
 }
 
 function _renderizarResumo(container, resumo) {
-    const {
-        edicoes = [],
-        total_edicoes_feitas = 0,
-        total_edicoes_aprovadas = 0,
-        media_geral = 0
-    } = resumo;
-
-    if (total_edicoes_feitas === 0) {
-        container.innerHTML = `
-            <div class="rs-quiz-resumo-vazio">
-                <div class="rs-quiz-cta-icon">🧠</div>
-                <p>Você ainda não respondeu nenhum quiz. Responda aos quizzes das edições para acompanhar seu desempenho aqui.</p>
-            </div>
-        `;
-        return;
-    }
-
-    const percentualAprovacao = Math.round((total_edicoes_aprovadas / total_edicoes_feitas) * 100);
-
-    const edicoesOrdenadas = _ordenarEdicoes(edicoes);
-
-    const haMaisEdicoes = edicoesOrdenadas.length > MAX_EDICOES_VISIVEIS;
-    const edicoesVisiveis = haMaisEdicoes 
-        ? edicoesOrdenadas.slice(0, MAX_EDICOES_VISIVEIS) 
-        : edicoesOrdenadas;
-
-    const linhas = edicoesVisiveis.map(e => {
-        const dataFormatada = e.data_publicacao_app || e.data_resposta 
-            ? new Date(e.data_publicacao_app || e.data_resposta).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit' })
-            : '';
-        
-        return `
-            <div class="rs-quiz-hist-row rs-quiz-resumo-row">
-                <span class="rs-quiz-hist-status">${e.aprovado ? '✅' : '❌'}</span>
-                <span class="rs-quiz-hist-score ${e.aprovado ? 'aprovado' : 'reprovado'}">${e.melhor_pontuacao}%</span>
-                <span class="rs-quiz-resumo-titulo-edicao" title="${e.titulo}">${e.titulo}</span>
-                <span class="rs-quiz-hist-data">${dataFormatada ? dataFormatada + ' · ' : ''}${e.tentativas_usadas}× tentativa${e.tentativas_usadas > 1 ? 's' : ''}</span>
-            </div>
-        `;
-    }).join('');
-
-    const botaoVerTodas = haMaisEdicoes ? `
-        <button class="rs-quiz-ver-todas-btn" onclick="QuizResumoManager.mostrarTodas('${container.id}')">
-            Ver meu desempenho em todas as ${edicoesOrdenadas.length} edições ↓
-        </button>
-    ` : '';
-
+  const {
+    edicoes = [],
+    total_edicoes_feitas = 0,
+    total_edicoes_aprovadas = 0,
+    media_geral = 0
+  } = resumo;
+  
+  if (total_edicoes_feitas === 0) {
     container.innerHTML = `
-        <div class="rs-quiz-resumo-card">
-            <div class="rs-quiz-score-circle ${percentualAprovacao >= 70 ? 'aprovado' : 'reprovado'}">
-                <span>${media_geral}%</span>
-            </div>
-            <div class="rs-quiz-resumo-stats">
-                <p class="rs-quiz-resumo-media">Média geral entre as edições que você já respondeu</p>
-                <p class="rs-quiz-resumo-aprovacao">
-                    <strong>${total_edicoes_aprovadas}</strong> de <strong>${total_edicoes_feitas}</strong> edições aprovadas
-                    <span class="rs-quiz-info">${percentualAprovacao}%</span>
-                </p>
-            </div>
-        </div>
-        <div class="rs-quiz-hist-lista rs-quiz-resumo-lista">
-            ${linhas}
-        </div>
-        ${botaoVerTodas}
+      <div class="rs-quiz-resumo-vazio">
+        <div class="rs-quiz-cta-icon">🧠</div>
+        <p>Você ainda não respondeu nenhum quiz. Responda aos quizzes das edições para acompanhar seu desempenho aqui.</p>
+      </div>
     `;
+    return;
+  }
+  
+  const percentualAprovacao = Math.round((total_edicoes_aprovadas / total_edicoes_feitas) * 100);
+  const edicoesOrdenadas = _ordenarEdicoes(edicoes);
+  const haMaisEdicoes = edicoesOrdenadas.length > MAX_EDICOES_VISIVEIS;
+  const edicoesVisiveis = haMaisEdicoes 
+    ? edicoesOrdenadas.slice(0, MAX_EDICOES_VISIVEIS) 
+    : edicoesOrdenadas;
+  
+  const linhas = edicoesVisiveis.map(e => {
+    const dataFormatada = e.data_publicacao_app || e.data_resposta 
+      ? new Date(e.data_publicacao_app || e.data_resposta).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit' })
+      : '';
+    const revisaoLiberada = e.revisao_liberada === true;
+    return `
+      <div class="rs-quiz-hist-row rs-quiz-resumo-row">
+        <span class="rs-quiz-hist-status">${e.aprovado ? '✅' : '❌'}</span>
+        <span class="rs-quiz-hist-score ${e.aprovado ? 'aprovado' : 'reprovado'}">${e.melhor_pontuacao}%</span>
+        <span class="rs-quiz-resumo-titulo-edicao" title="${e.titulo}">${e.titulo}</span>
+        <span class="rs-quiz-hist-data">${dataFormatada ? dataFormatada + ' · ' : ''}${e.tentativas_usadas}× tentativa${e.tentativas_usadas > 1 ? 's' : ''}</span>
+        ${revisaoLiberada ? `<button type="button" class="rs-quiz-resumo-ver-respostas" data-newsletter-id="${e.newsletter_id}" title="Ver respostas">👁</button>` : ''}
+      </div>
+    `;
+  }).join('');
+  
+  const botaoVerTodas = haMaisEdicoes ? `
+    <button class="rs-quiz-ver-todas-btn" onclick="QuizResumoManager.mostrarTodas('${container.id}')">
+      Ver meu desempenho em todas as ${edicoesOrdenadas.length} edições ↓
+    </button>
+  ` : '';
+  
+  container.innerHTML = `
+    <div class="rs-quiz-resumo-card">
+      <div class="rs-quiz-score-circle ${percentualAprovacao >= 70 ? 'aprovado' : 'reprovado'}">
+        <span>${media_geral}%</span>
+      </div>
+      <div class="rs-quiz-resumo-stats">
+        <p class="rs-quiz-resumo-media">Média geral entre as edições que você já respondeu</p>
+        <p class="rs-quiz-resumo-aprovacao">
+          <strong>${total_edicoes_aprovadas}</strong> de <strong>${total_edicoes_feitas}</strong> edições aprovadas
+          <span class="rs-quiz-info">${percentualAprovacao}%</span>
+        </p>
+      </div>
+    </div>
+    <div class="rs-quiz-hist-lista rs-quiz-resumo-lista">
+      ${linhas}
+    </div>
+    ${botaoVerTodas}
+  `;
+  
+  // Bind dos botões "Ver respostas"
+  container.querySelectorAll('.rs-quiz-resumo-ver-respostas').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const newsletterId = btn.dataset.newsletterId;
+      await _abrirRevisaoDaEdicao(container._rsQuizResumoUid, newsletterId);
+    });
+  });
 }
 
 // ────────────────────────────────────────────────────────────────────────
 // EXPANDIR LISTA
 // ────────────────────────────────────────────────────────────────────────
 function _mostrarTodas(containerId) {
-    const container = document.getElementById(containerId);
-    if (!container) return;
-
-    const resumo = container._rsQuizResumoCache;
-    if (!resumo) {
-        console.warn('[QuizResumo] Cache do resumo não encontrado — recarregue o componente.');
-        return;
-    }
-
-    const btn = container.querySelector('.rs-quiz-ver-todas-btn');
-    if (btn) btn.disabled = true;
-
-    const edicoesOrdenadas = _ordenarEdicoes(resumo.edicoes || []);
-
-    const linhas = edicoesOrdenadas.map(e => {
-        const dataFormatada = e.data_publicacao_app || e.data_resposta 
-            ? new Date(e.data_publicacao_app || e.data_resposta).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit' })
-            : '';
-        
-        return `
-            <div class="rs-quiz-hist-row rs-quiz-resumo-row">
-                <span class="rs-quiz-hist-status">${e.aprovado ? '✅' : '❌'}</span>
-                <span class="rs-quiz-hist-score ${e.aprovado ? 'aprovado' : 'reprovado'}">${e.melhor_pontuacao}%</span>
-                <span class="rs-quiz-resumo-titulo-edicao" title="${e.titulo}">${e.titulo}</span>
-                <span class="rs-quiz-hist-data">${dataFormatada ? dataFormatada + ' · ' : ''}${e.tentativas_usadas}× tentativa${e.tentativas_usadas > 1 ? 's' : ''}</span>
-            </div>
-        `;
-    }).join('');
-
-    const lista = container.querySelector('.rs-quiz-resumo-lista');
-    if (lista) {
-        lista.innerHTML = linhas;
-        lista.classList.add('rs-quiz-lista-expandida');
-    }
-
-    const btnAtual = container.querySelector('.rs-quiz-ver-todas-btn');
-    if (btnAtual) btnAtual.remove();
+  const container = document.getElementById(containerId);
+  if (!container) return;
+  const resumo = container._rsQuizResumoCache;
+  if (!resumo) {
+    console.warn('[QuizResumo] Cache do resumo não encontrado — recarregue o componente.');
+    return;
+  }
+  const btn = container.querySelector('.rs-quiz-ver-todas-btn');
+  if (btn) btn.disabled = true;
+  
+  const edicoesOrdenadas = _ordenarEdicoes(resumo.edicoes || []);
+  const linhas = edicoesOrdenadas.map(e => {
+    const dataFormatada = e.data_publicacao_app || e.data_resposta 
+      ? new Date(e.data_publicacao_app || e.data_resposta).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit' })
+      : '';
+    const revisaoLiberada = e.revisao_liberada === true;
+    return `
+      <div class="rs-quiz-hist-row rs-quiz-resumo-row">
+        <span class="rs-quiz-hist-status">${e.aprovado ? '✅' : '❌'}</span>
+        <span class="rs-quiz-hist-score ${e.aprovado ? 'aprovado' : 'reprovado'}">${e.melhor_pontuacao}%</span>
+        <span class="rs-quiz-resumo-titulo-edicao" title="${e.titulo}">${e.titulo}</span>
+        <span class="rs-quiz-hist-data">${dataFormatada ? dataFormatada + ' · ' : ''}${e.tentativas_usadas}× tentativa${e.tentativas_usadas > 1 ? 's' : ''}</span>
+        ${revisaoLiberada ? `<button type="button" class="rs-quiz-resumo-ver-respostas" data-newsletter-id="${e.newsletter_id}" title="Ver respostas">👁</button>` : ''}
+      </div>
+    `;
+  }).join('');
+  
+  const lista = container.querySelector('.rs-quiz-resumo-lista');
+  if (lista) {
+    lista.innerHTML = linhas;
+    lista.classList.add('rs-quiz-lista-expandida');
+  }
+  
+  // Bind dos botões "Ver respostas"
+  container.querySelectorAll('.rs-quiz-resumo-ver-respostas').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const newsletterId = btn.dataset.newsletterId;
+      await _abrirRevisaoDaEdicao(container._rsQuizResumoUid, newsletterId);
+    });
+  });
+  
+  const btnAtual = container.querySelector('.rs-quiz-ver-todas-btn');
+  if (btnAtual) btnAtual.remove();
 }
 
 // ────────────────────────────────────────────────────────────────────────
@@ -193,6 +208,78 @@ async function _buscarResumoGeral(uid) {
   const data = await resp.json();
   if (!data.ok) throw new Error(data.message || 'Erro ao buscar resumo geral');
   return data;
+}
+
+// ────────────────────────────────────────────────────────────────────────
+// API — Detalhes da edição (perguntas + tentativas)
+// ────────────────────────────────────────────────────────────────────────
+async function _buscarDetalhesEdicao(uid, newsletterId) {
+  const url = `/api/pagamentoMP?acao=quiz-detalhes-edicao&uid=${encodeURIComponent(uid)}&newsletter_id=${encodeURIComponent(newsletterId)}&_t=${Date.now()}`;
+  const resp = await fetch(url, {
+    method: 'GET',
+    cache: 'no-store',
+    headers: {
+      'Cache-Control': 'no-cache, no-store, must-revalidate',
+      'Pragma': 'no-cache'
+    }
+  });
+  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+  const data = await resp.json();
+  if (!data.ok) throw new Error(data.message || 'Erro ao buscar detalhes da edição');
+  return data;
+}
+
+// ────────────────────────────────────────────────────────────────────────
+// Abrir revisão de uma edição a partir do resumo
+// ────────────────────────────────────────────────────────────────────────
+async function _abrirRevisaoDaEdicao(uid, newsletterId) {
+  // Mostra loading no botão clicado
+  const btn = document.querySelector(`[data-newsletter-id="${newsletterId}"]`);
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '⏳';
+  }
+  
+  try {
+    const detalhes = await _buscarDetalhesEdicao(uid, newsletterId);
+    
+    if (!detalhes.revisao_liberada) {
+      alert('🔒 As respostas ficam disponíveis após a aprovação ou ao esgotar as tentativas.');
+      return;
+    }
+    
+    if (!detalhes.tentativas || detalhes.tentativas.length === 0) {
+      alert('Nenhuma tentativa encontrada para esta edição.');
+      return;
+    }
+    
+    // Ordena tentativas: mais antiga primeiro (índice 0 = 1ª tentativa)
+    const tentativasOrdenadas = [...detalhes.tentativas].reverse();
+    
+    // Abre modal de revisão com a melhor tentativa (ou a última finalizada)
+    const tentativaInicial = tentativasOrdenadas[0];
+    const numeroInicial = tentativasOrdenadas.length;
+    
+    // Reaproveita o modal do quizApp
+    if (window.QuizManager?.abrirModalRevisao) {
+      window.QuizManager.abrirModalRevisao(
+        tentativaInicial,
+        numeroInicial,
+        detalhes.perguntas,
+        tentativasOrdenadas
+      );
+    } else {
+      alert('Módulo de quiz não carregado. Recarregue a página.');
+    }
+  } catch (err) {
+    console.error('[QuizResumo] Erro ao abrir revisão:', err);
+    alert('Erro ao carregar respostas. Tente novamente.');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '👁';
+    }
+  }
 }
 
 // ────────────────────────────────────────────────────────────────────────
@@ -299,6 +386,30 @@ function injetarEstilosCSS() {
             .rs-quiz-resumo-row .rs-quiz-hist-data { display: none; }
             .rs-quiz-hist-lista { max-height: 280px; }
         }
+        .rs-quiz-resumo-ver-respostas {
+            background: transparent;
+            border: 1px solid rgba(255,255,255,0.15);
+            color: #94a3b8;
+            width: 28px;
+            height: 28px;
+            border-radius: 6px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 14px;
+            transition: all 0.2s;
+            flex-shrink: 0;
+        }
+        .rs-quiz-resumo-ver-respostas:hover {
+            background: rgba(255,255,255,0.1);
+            color: #f1f5f9;
+            border-color: rgba(255,255,255,0.3);
+        }
+        .rs-quiz-resumo-ver-respostas:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
     `;
     document.head.appendChild(style);
 }
@@ -308,7 +419,8 @@ function injetarEstilosCSS() {
 // ────────────────────────────────────────────────────────────────────────
 window.QuizResumoManager = {
     renderizar,
-    mostrarTodas: _mostrarTodas
+    mostrarTodas: _mostrarTodas,
+    abrirRevisaoDaEdicao: _abrirRevisaoDaEdicao 
 };
 
 })();
