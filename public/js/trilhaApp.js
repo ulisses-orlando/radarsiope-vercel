@@ -208,6 +208,8 @@
       .rs-trilha-loading-icon { font-size: 40px; margin-bottom: 16px; }
       .rs-trilha-erro { padding: 40px 20px; text-align: center; color: #ef4444; }
       .rs-trilha-vazio { padding: 20px; text-align: center; color: var(--rs-muted, #94a3b8); font-size: 13px; }
+      .trilha-edicao-item.bloqueado { opacity: 0.5 !important; cursor: not-allowed !important; }
+      .trilha-edicao-item.bloqueado:hover { border-color: var(--rs-borda,#334155) !important; transform: none !important; }
       @media (max-width: 640px) {
         .rs-trilha-edicoes-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
         .rs-trilha-titulo { font-size: 14px; }
@@ -823,9 +825,28 @@
               const data = ed.data_publicacao ? new Date(ed.data_publicacao.toDate ? ed.data_publicacao.toDate() : ed.data_publicacao).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' }) : '';
               const extra = String(ed.formato).toLowerCase() === 'extra';
 
-              html += '<div class="trilha-edicao-item" data-nid="' + _esc(ed.id) + '" style="display:flex;align-items:center;gap:8px;padding:14px 16px;' +
-                'background:var(--rs-card2,#162032);border:1px solid var(--rs-borda,#334155);border-radius:10px;margin-bottom:8px;cursor:pointer;transition:all .15s">' +
-                // 🔵 Marcador lida/não lida — wrapper invisível 44×44px (área de toque mobile) + círculo visual 14px
+              // Verifica se o nível está liberado
+              const nivelLiberado = aberto; // 'aberto' já foi calculado acima com _nivelLiberado(nv, dataAtivacao)
+
+              html += '<div class="trilha-edicao-item' + (nivelLiberado ? '' : ' bloqueado') + '" data-nid="' + _esc(ed.id) + '" style="display:flex;align-items:center;gap:8px;padding:14px 16px;' +
+                'background:var(--rs-card2,#162032);border:1px solid var(--rs-borda,#334155);border-radius:10px;margin-bottom:8px;' +
+                'cursor:' + (nivelLiberado ? 'pointer' : 'not-allowed') + ';opacity:' + (nivelLiberado ? '1' : '0.5') + ';transition:all .15s">' +
+                // Marcador lida/não lida (só renderiza se liberado)
+                (nivelLiberado
+                  ? '<span class="trilha-lida-dot" data-nid="' + _esc(ed.id) + '" title="' + (lida ? 'Marcar como não lida' : 'Marcar como lida') + '" style="display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;flex-shrink:0;cursor:pointer;margin:-10px 0 -10px -10px;padding:10px">' +
+                      '<span style="width:14px;height:14px;border-radius:50%;background:' + (lida ? 'transparent' : 'var(--azul,#3b82f6)') + ';border:2px solid var(--azul,#3b82f6);display:block"></span>' +
+                    '</span>'
+                  : '') +
+                '<div style="flex:1;min-width:0">' +
+                  '<div style="font-size:14px;font-weight:600;color:var(--rs-text,#f1f5f9);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + _esc(titulo) + '</div>' +
+                  '<div style="font-size:12px;color:var(--rs-muted,#94a3b8);margin-top:3px">' + data + ' · Ed. ' + _esc(String(numero).padStart(3, '0')) + (extra ? ' <span style="font-size:10px;font-weight:700;color:#d97706;background:rgba(245,158,11,0.15);padding:2px 6px;border-radius:4px;margin-left:4px">⚡ EXTRA</span>' : '') + '</div>' +
+                '</div>' +
+                // Badge de bloqueio OU botão de favoritar
+                (!nivelLiberado
+                  ? '<span style="font-size:18px;padding:12px;color:var(--rs-muted,#94a3b8)">🔒</span>'
+                  : '<button class="trilha-fav-btn" data-nid="' + _esc(ed.id) + '" type="button" style="background:none;border:none;font-size:20px;cursor:pointer;color:' + (favorita ? '#facc15' : 'var(--rs-muted,#94a3b8)') + ';padding:12px;margin:-12px;display:flex;align-items:center;justify-content:center;min-width:44px;min-height:44px" title="' + (favorita ? 'Remover dos favoritos' : 'Favoritar edição') + '">' + (favorita ? '★' : '☆') + '</button>'
+                ) +
+              '</div>';                // 🔵 Marcador lida/não lida — wrapper invisível 44×44px (área de toque mobile) + círculo visual 14px
                 '<span class="trilha-lida-dot" data-nid="' + _esc(ed.id) + '" title="' + (lida ? 'Marcar como não lida' : 'Marcar como lida') + '" style="display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;flex-shrink:0;cursor:pointer;margin:-10px 0 -10px -10px;padding:10px">' +
                   '<span style="width:14px;height:14px;border-radius:50%;background:' + (lida ? 'transparent' : 'var(--azul,#3b82f6)') + ';border:2px solid var(--azul,#3b82f6);display:block"></span>' +
                 '</span>' +
@@ -899,6 +920,8 @@
     container.querySelectorAll('.trilha-edicao-item').forEach(function (item) {
       item.addEventListener('click', function (e) {
         if (e.target.classList.contains('trilha-fav-btn') || e.target.classList.contains('trilha-lida-dot')) return;
+        // Impede navegação se estiver bloqueado
+        if (item.classList.contains('bloqueado')) return;
         const nid = this.dataset.nid;
         if (nid && typeof window.navegarParaEdicao === 'function') {
           _fechar();
@@ -906,7 +929,6 @@
         }
       });
     });
-
     // Favoritar
     container.querySelectorAll('.trilha-fav-btn').forEach(function (btn) {
       btn.addEventListener('click', function (e) {
