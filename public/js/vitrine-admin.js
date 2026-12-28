@@ -18,7 +18,7 @@ async function inicializarVitrineAdmin() {
     // null = vitrine global (não vinculada a newsletter)
     await window.inicializarVitrine(null, container);
     
-    console.log('[vitrine-admin] ✅ Vitrine global inicializada.');
+    //console.log('[vitrine-admin] ✅ Vitrine global inicializada.');
   } catch (err) {
     console.error('[vitrine-admin] Erro ao inicializar:', err);
     container.innerHTML = `
@@ -71,7 +71,7 @@ async function salvarVitrineGlobal() {
       if (statusEl) statusEl.style.display = 'none';
     }, 4000);
     
-    console.log('[vitrine-admin] ✅ Vitrine global salva.');
+    //console.log('[vitrine-admin] ✅ Vitrine global salva.');
   } catch (err) {
     console.error('[vitrine-admin] Erro ao salvar:', err);
     statusEl.style.display = 'block';
