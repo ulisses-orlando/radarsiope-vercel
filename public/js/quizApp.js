@@ -624,9 +624,6 @@ function _abrirModalHistorico() {
 // ────────────────────────────────────────────────────────────────────────
 // MODAL DE REVISÃO DE RESPOSTAS (adaptada para receber perguntas externas)
 // ────────────────────────────────────────────────────────────────────────
-// ────────────────────────────────────────────────────────────────────────
-// MODAL DE REVISÃO DE RESPOSTAS (adaptada para receber perguntas externas)
-// ────────────────────────────────────────────────────────────────────────
 function _abrirModalRevisao(tentativa, numero, perguntasExternas = null, todasTentativas = null) {
   document.getElementById('rs-quiz-revisao-overlay')?.remove();
   
