@@ -265,7 +265,7 @@ async function chamarGemini(systemPrompt, historico, pergunta, tentativas = 3) {
           const retryAfter = res.headers.get('retry-after')
             ? Math.min(6, parseInt(res.headers.get('retry-after')))
             : Math.min(3, Math.pow(2, i));
-          console.log(`[chat] Quota excedida, retry em ${retryAfter}s (tentativa ${i + 1}/${tentativas})`);
+          //console.log(`[chat] Quota excedida, retry em ${retryAfter}s (tentativa ${i + 1}/${tentativas})`);
           await new Promise(resolve => setTimeout(resolve, retryAfter * 1000));
           continue;
         }
@@ -454,10 +454,10 @@ export default async function handler(req, res) {
         tema_detectado: matchLocal.temas?.[0] || '',
         _edicao: matchLocal,
       };
-      console.log(`[chat] ✅ Roteador local: Edição ${matchLocal.numero} (confiança: 0.9)`);
+      //console.log(`[chat] ✅ Roteador local: Edição ${matchLocal.numero} (confiança: 0.9)`);
     } else {
       roteamento = await _rsRoteadorGemini(pergunta, indices, nid);
-      console.log(`[chat] 🔀 Roteador Gemini: ${roteamento.categoria} (confiança: ${roteamento.confianca}, edição: ${roteamento._edicao?.numero || 'n/d'}, índices: ${indices.length})`);
+      //console.log(`[chat] 🔀 Roteador Gemini: ${roteamento.categoria} (confiança: ${roteamento.confianca}, edição: ${roteamento._edicao?.numero || 'n/d'}, índices: ${indices.length})`);
       if (roteamento.categoria === 'EDICAO_X' && !roteamento._edicao) {
         console.warn('[chat] Roteador indicou EDICAO_X mas o id não foi encontrado:', roteamento.edicao_id);
       }
@@ -559,7 +559,7 @@ ${dadosMunicipio ? `--- DADOS DO MUNICÍPIO DO ASSINANTE ---\n${dadosMunicipio}`
     const respostaEmCache = buscarNoCache(cacheKey);
 
     if (respostaEmCache) {
-      console.log(`[chat] ✅ Resposta servida do cache (key: ${cacheKey.slice(0, 8)}...)`);
+      //console.log(`[chat] ✅ Resposta servida do cache (key: ${cacheKey.slice(0, 8)}...)`);
       return res.status(200).json({ resposta: respostaEmCache, cache: true, perguntas_restantes: perguntasRestantes });
     }
 
