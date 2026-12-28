@@ -268,15 +268,16 @@ async function _abrirRevisaoDaEdicao(uid, newsletterId) {
     // Ordena tentativas: mais antiga primeiro (índice 0 = 1ª tentativa)
     const tentativasOrdenadas = [...detalhes.tentativas].reverse();
     
-    // Abre modal de revisão com a melhor tentativa (ou a última finalizada)
-    const tentativaInicial = tentativasOrdenadas[0];
-    const numeroInicial = tentativasOrdenadas.length;
+    // ✅ CORREÇÃO: usa a tentativa aprovada (ou a última finalizada) em vez da 1ª tentativa
+    const tentativaAprovada = tentativasOrdenadas.find(t => t.aprovado && t.status === 'finalizada') 
+                              || tentativasOrdenadas[tentativasOrdenadas.length - 1];
+    const numeroTentativa = tentativasOrdenadas.indexOf(tentativaAprovada) + 1;
     
     // Reaproveita o modal do quizApp
     if (window.QuizManager?.abrirModalRevisao) {
       window.QuizManager.abrirModalRevisao(
-        tentativaInicial,
-        numeroInicial,
+        tentativaAprovada,
+        numeroTentativa,
         detalhes.perguntas,
         tentativasOrdenadas
       );
