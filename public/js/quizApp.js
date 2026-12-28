@@ -624,16 +624,27 @@ function _abrirModalHistorico() {
 // ────────────────────────────────────────────────────────────────────────
 // MODAL DE REVISÃO DE RESPOSTAS (adaptada para receber perguntas externas)
 // ────────────────────────────────────────────────────────────────────────
+// ────────────────────────────────────────────────────────────────────────
+// MODAL DE REVISÃO DE RESPOSTAS (adaptada para receber perguntas externas)
+// ────────────────────────────────────────────────────────────────────────
 function _abrirModalRevisao(tentativa, numero, perguntasExternas = null, todasTentativas = null) {
   document.getElementById('rs-quiz-revisao-overlay')?.remove();
   
-  // Usa perguntas externas (do backend) ou fallback para _config
+  // ✅ CORREÇÃO: usar perguntasExternas ou fallback para _config
   const perguntas = perguntasExternas || (Array.isArray(_config?.perguntas) ? _config.perguntas : []);
   const detalhes  = Array.isArray(tentativa?.detalhes) ? tentativa.detalhes : [];
   
+  // ✅ CORREÇÃO: cruzamento robusto entre detalhes e perguntas
   const itens = detalhes.map((d, pos) => {
-    let p = perguntas.find((q, k) => String(q.id || k) === String(d.pergunta_id));
-    if (!p && perguntas.length === detalhes.length) p = perguntas[pos];
+    let p = null;
+    // Tenta cruzar por pergunta_id
+    if (d.pergunta_id !== undefined) {
+      p = perguntas.find((q, k) => String(q.id || k) === String(d.pergunta_id));
+    }
+    // Fallback: cruza pela posição (se contagem bater)
+    if (!p && perguntas.length === detalhes.length) {
+      p = perguntas[pos];
+    }
     if (!p) return { p: null };
     const correta     = parseInt(p.correta);
     const selecionada = parseInt(d.resposta_selecionada);
@@ -728,7 +739,13 @@ function _abrirModalRevisao(tentativa, numero, perguntasExternas = null, todasTe
   };
   
   document.getElementById('rs-quiz-hist-fechar').addEventListener('click', fechar);
-  document.getElementById('rs-quiz-hist-ok').addEventListener('click', () => { fechar(); _abrirModalHistorico(); });
+  document.getElementById('rs-quiz-hist-ok').addEventListener('click', () => { 
+    fechar(); 
+    // ✅ CORREÇÃO: só volta para histórico se _config existir (ou seja, se veio do app)
+    if (_config) {
+      _abrirModalHistorico();
+    }
+  });
   overlay.addEventListener('click', (e) => { if (e.target === overlay) fechar(); });
   
   // Navegação entre tentativas

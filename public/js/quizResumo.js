@@ -95,7 +95,6 @@ function _renderizarResumo(container, resumo) {
     const dataFormatada = e.data_publicacao_app || e.data_resposta 
       ? new Date(e.data_publicacao_app || e.data_resposta).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit' })
       : '';
-    // ✅ SEMPRE mostra o botão - a validação é feita no backend
     return `
       <div class="rs-quiz-hist-row rs-quiz-resumo-row">
         <span class="rs-quiz-hist-status">${e.aprovado ? '✅' : '❌'}</span>
@@ -132,11 +131,19 @@ function _renderizarResumo(container, resumo) {
     ${botaoVerTodas}
   `;
   
-  // Bind dos botões "Ver respostas"
-  container.querySelectorAll('.rs-quiz-resumo-ver-respostas').forEach(btn => {
-    btn.addEventListener('click', async () => {
+  // ✅ CORREÇÃO: bind dos botões "Ver respostas"
+  const botoes = container.querySelectorAll('.rs-quiz-resumo-ver-respostas');
+  botoes.forEach(btn => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
       const newsletterId = btn.dataset.newsletterId;
-      await _abrirRevisaoDaEdicao(container._rsQuizResumoUid, newsletterId);
+      const uid = container._rsQuizResumoUid;
+      console.log('[QuizResumo] Clicou em ver respostas:', { uid, newsletterId });
+      if (uid && newsletterId) {
+        await _abrirRevisaoDaEdicao(uid, newsletterId);
+      } else {
+        console.error('[QuizResumo] uid ou newsletterId ausente:', { uid, newsletterId });
+      }
     });
   });
 }
@@ -160,7 +167,6 @@ function _mostrarTodas(containerId) {
     const dataFormatada = e.data_publicacao_app || e.data_resposta 
       ? new Date(e.data_publicacao_app || e.data_resposta).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit' })
       : '';
-    // ✅ SEMPRE mostra o botão
     return `
       <div class="rs-quiz-hist-row rs-quiz-resumo-row">
         <span class="rs-quiz-hist-status">${e.aprovado ? '✅' : '❌'}</span>
@@ -178,11 +184,17 @@ function _mostrarTodas(containerId) {
     lista.classList.add('rs-quiz-lista-expandida');
   }
   
-  // Bind dos botões "Ver respostas"
-  container.querySelectorAll('.rs-quiz-resumo-ver-respostas').forEach(btn => {
-    btn.addEventListener('click', async () => {
+  // ✅ CORREÇÃO: bind dos botões "Ver respostas"
+  const botoes = container.querySelectorAll('.rs-quiz-resumo-ver-respostas');
+  botoes.forEach(btn => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
       const newsletterId = btn.dataset.newsletterId;
-      await _abrirRevisaoDaEdicao(container._rsQuizResumoUid, newsletterId);
+      const uid = container._rsQuizResumoUid;
+      console.log('[QuizResumo] Clicou em ver respostas (todas):', { uid, newsletterId });
+      if (uid && newsletterId) {
+        await _abrirRevisaoDaEdicao(uid, newsletterId);
+      }
     });
   });
   
