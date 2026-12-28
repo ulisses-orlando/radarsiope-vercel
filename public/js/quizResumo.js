@@ -95,14 +95,14 @@ function _renderizarResumo(container, resumo) {
     const dataFormatada = e.data_publicacao_app || e.data_resposta 
       ? new Date(e.data_publicacao_app || e.data_resposta).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit' })
       : '';
-    const revisaoLiberada = e.revisao_liberada === true;
+    // ✅ SEMPRE mostra o botão - a validação é feita no backend
     return `
       <div class="rs-quiz-hist-row rs-quiz-resumo-row">
         <span class="rs-quiz-hist-status">${e.aprovado ? '✅' : '❌'}</span>
         <span class="rs-quiz-hist-score ${e.aprovado ? 'aprovado' : 'reprovado'}">${e.melhor_pontuacao}%</span>
         <span class="rs-quiz-resumo-titulo-edicao" title="${e.titulo}">${e.titulo}</span>
         <span class="rs-quiz-hist-data">${dataFormatada ? dataFormatada + ' · ' : ''}${e.tentativas_usadas}× tentativa${e.tentativas_usadas > 1 ? 's' : ''}</span>
-        ${revisaoLiberada ? `<button type="button" class="rs-quiz-resumo-ver-respostas" data-newsletter-id="${e.newsletter_id}" title="Ver respostas">👁</button>` : ''}
+        <button type="button" class="rs-quiz-resumo-ver-respostas" data-newsletter-id="${e.newsletter_id}" title="Ver respostas">👁</button>
       </div>
     `;
   }).join('');
@@ -160,14 +160,14 @@ function _mostrarTodas(containerId) {
     const dataFormatada = e.data_publicacao_app || e.data_resposta 
       ? new Date(e.data_publicacao_app || e.data_resposta).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit' })
       : '';
-    const revisaoLiberada = e.revisao_liberada === true;
+    // ✅ SEMPRE mostra o botão
     return `
       <div class="rs-quiz-hist-row rs-quiz-resumo-row">
         <span class="rs-quiz-hist-status">${e.aprovado ? '✅' : '❌'}</span>
         <span class="rs-quiz-hist-score ${e.aprovado ? 'aprovado' : 'reprovado'}">${e.melhor_pontuacao}%</span>
         <span class="rs-quiz-resumo-titulo-edicao" title="${e.titulo}">${e.titulo}</span>
         <span class="rs-quiz-hist-data">${dataFormatada ? dataFormatada + ' · ' : ''}${e.tentativas_usadas}× tentativa${e.tentativas_usadas > 1 ? 's' : ''}</span>
-        ${revisaoLiberada ? `<button type="button" class="rs-quiz-resumo-ver-respostas" data-newsletter-id="${e.newsletter_id}" title="Ver respostas">👁</button>` : ''}
+        <button type="button" class="rs-quiz-resumo-ver-respostas" data-newsletter-id="${e.newsletter_id}" title="Ver respostas">👁</button>
       </div>
     `;
   }).join('');
