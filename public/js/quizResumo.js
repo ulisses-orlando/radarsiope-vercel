@@ -138,7 +138,6 @@ function _renderizarResumo(container, resumo) {
       e.stopPropagation();
       const newsletterId = btn.dataset.newsletterId;
       const uid = container._rsQuizResumoUid;
-      console.log('[QuizResumo] Clicou em ver respostas:', { uid, newsletterId });
       if (uid && newsletterId) {
         await _abrirRevisaoDaEdicao(uid, newsletterId);
       } else {
@@ -191,7 +190,6 @@ function _mostrarTodas(containerId) {
       e.stopPropagation();
       const newsletterId = btn.dataset.newsletterId;
       const uid = container._rsQuizResumoUid;
-      console.log('[QuizResumo] Clicou em ver respostas (todas):', { uid, newsletterId });
       if (uid && newsletterId) {
         await _abrirRevisaoDaEdicao(uid, newsletterId);
       }
