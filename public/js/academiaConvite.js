@@ -50,7 +50,6 @@ Tom híbrido: formal em pontos críticos (LGPD, certificados), amigável no rest
 
       // Feature flag (folha direta na raiz)
       if (!config.academia_habilitada) {
-        console.info('[academiaConvite] Academia não habilitada.');
         return;
       }
 
@@ -76,9 +75,6 @@ Tom híbrido: formal em pontos críticos (LGPD, certificados), amigável no rest
         const ultimaMs = _toMs(academia.convite_ultima_exibicao);
         const diasDesde = (Date.now() - ultimaMs) / (1000 * 60 * 60 * 24);
         if (diasDesde < _cooldownDias) {
-          console.info(
-            `[academiaConvite] Cooldown ativo (${diasDesde.toFixed(1)} dias).`
-          );
           return;
         }
       }
@@ -409,7 +405,6 @@ Tom híbrido: formal em pontos críticos (LGPD, certificados), amigável no rest
         }
         _fecharTudo();
         _mostrarToast('🎉 Bem-vindo à Academia Radar SIOPE! Em instantes, você poderá acessar pela Central do app.');
-        console.info('[academiaConvite] Adesão confirmada com sucesso.');
         
         // Opcional: recarregar o menu para trocar o botão instantaneamente
         if (typeof window._rsMenuAtualizarBadges === 'function') window._rsMenuAtualizarBadges(); 
@@ -437,7 +432,6 @@ Tom híbrido: formal em pontos críticos (LGPD, certificados), amigável no rest
       if (!sessao.academia) sessao.academia = {};
       sessao.academia.status = 'pendente'; // ou mantém como estava
       sessao.academia.convite_ultima_exibicao = new Date().toISOString();
-      console.info(`[academiaConvite] Adiado — volta em ${_cooldownDias} dias.`);
     } catch (e) {
       console.warn('[academiaConvite] Falha ao gravar adiamento:', e);
     }
@@ -466,7 +460,6 @@ Tom híbrido: formal em pontos críticos (LGPD, certificados), amigável no rest
       sessao.academia = { status: 'recusado', data_recusa: agoraISO };
       localStorage.setItem('rs_pwa_session', JSON.stringify(sessao));
 
-      console.info('[academiaConvite] Convite recusado.');
     } catch (e) {
       console.warn('[academiaConvite] Falha ao gravar recusa:', e);
       alert('Não foi possível registrar sua escolha. Tente novamente.');

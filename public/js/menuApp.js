@@ -39,7 +39,6 @@
   // Adicionar após _isAcademiaHabilitada()
   function _invalidarCacheAcademia() {
     localStorage.removeItem('rs_config_academia_cache');
-    console.info('[menuApp] Cache da Academia invalidado.');
   }
 
   // Expor globalmente para uso no admin
