@@ -1628,6 +1628,9 @@ async function _checarSessaoCritica() {
   // Lead com acesso pro temporário: verificação de sessão de assinante não se aplica
   if (window._leadAcessoProTemp === true) return true;
 
+  // Lead sem pro temporário: não tem sessão; cada painel mostra o próprio convite para assinar
+  if (window._radarUser && window._radarUser.segmento !== 'assinante') return true;
+
   // Se sessão já foi bloqueada nesta aba, exibe sheet e nega acesso direto
   if (_sessaoBloqueada) {
     _mostrarSheetSessaoBloqueada('sessao_invalida');

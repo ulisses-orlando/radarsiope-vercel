@@ -239,8 +239,8 @@
   async function _carregarAlertas() {
     const body = document.getElementById('rs-alertas-body');
 
-    // Lead com acesso pro temporário: exibe card explicativo, bloqueia acesso
-    if (window._leadAcessoProTemp === true) {
+    // Lead (com ou sem pro temporário): exibe card explicativo, bloqueia acesso
+    if (window._leadAcessoProTemp === true || window._radarUser?.segmento !== 'assinante') {
       body.innerHTML = `
       <div style="display:flex;flex-direction:column;align-items:center;gap:14px;padding:32px 16px;text-align:center;">
         <span style="font-size:40px;">🔔</span>
