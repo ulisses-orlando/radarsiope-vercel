@@ -2619,8 +2619,9 @@ async function VerNewsletterComToken() {
 
     // 6. Buscar newsletter
     let newsletter;
-    if (d_nid) {
-      const snap = await db.collection('newsletters').doc(d_nid).get();
+    const idEdicao = (!assinaturaId && leadEnvioNid) || d_nid;
+    if (idEdicao) {
+      const snap = await db.collection('newsletters').doc(idEdicao).get();
       if (!snap.exists) { mostrarErro('Edição não encontrada.'); return; }
       newsletter = { id: snap.id, ...snap.data() };
     } else {
