@@ -101,7 +101,7 @@ function _renderizarResumo(container, resumo) {
         <span class="rs-quiz-hist-score ${e.aprovado ? 'aprovado' : 'reprovado'}">${e.melhor_pontuacao}%</span>
         <span class="rs-quiz-resumo-titulo-edicao" title="${e.titulo}">${e.titulo}</span>
         <span class="rs-quiz-hist-data">${dataFormatada ? dataFormatada + ' · ' : ''}${e.tentativas_usadas}× tentativa${e.tentativas_usadas > 1 ? 's' : ''}</span>
-        <button type="button" class="rs-quiz-resumo-ver-respostas" data-newsletter-id="${e.newsletter_id}" title="Ver respostas">👁 Ver respostas</button>
+        <button type="button" class="rs-quiz-resumo-ver-respostas" data-newsletter-id="${e.newsletter_id}" title="Ver respostas">👁</button>
       </div>
     `;
   }).join('');
@@ -172,7 +172,7 @@ function _mostrarTodas(containerId) {
         <span class="rs-quiz-hist-score ${e.aprovado ? 'aprovado' : 'reprovado'}">${e.melhor_pontuacao}%</span>
         <span class="rs-quiz-resumo-titulo-edicao" title="${e.titulo}">${e.titulo}</span>
         <span class="rs-quiz-hist-data">${dataFormatada ? dataFormatada + ' · ' : ''}${e.tentativas_usadas}× tentativa${e.tentativas_usadas > 1 ? 's' : ''}</span>
-        <button type="button" class="rs-quiz-resumo-ver-respostas" data-newsletter-id="${e.newsletter_id}" title="Ver respostas">👁 Ver respostas</button>
+        <button type="button" class="rs-quiz-resumo-ver-respostas" data-newsletter-id="${e.newsletter_id}" title="Ver respostas">👁</button>
       </div>
     `;
   }).join('');
