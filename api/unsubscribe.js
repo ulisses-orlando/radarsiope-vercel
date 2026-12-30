@@ -30,7 +30,7 @@ export default async function handler(req, res) {
 
   const { email, newsletterId, motivo } = req.body;
 
-  if (!email || !newsletterId) {
+  if (typeof email !== "string" || !email.trim() || /[%*]/.test(email) || !newsletterId) {
     return res.status(400).send("Dados incompletos.");
   }
 
@@ -39,7 +39,7 @@ export default async function handler(req, res) {
     const { data: leads, error: errBusca } = await supabase
       .from("leads")
       .select("id")
-      .ilike("email", email.trim())
+      .ilike("email", email.trim().replace(/[\\_]/g, "\\$&"))
       .limit(1);
 
     if (errBusca) {

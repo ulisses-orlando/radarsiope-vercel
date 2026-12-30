@@ -1814,8 +1814,28 @@ async function _handleAppPush(req, res) {
   return json(res, 200, { ok: true });
 }
 
+// Dados do próprio lead (o token do link é validado no servidor)
+async function _handleAppLead(req, res) {
+  const c = await _identificarChamador(req, res);
+  if (!c) return;
+  if (c.tipo !== 'lead') return json(res, 400, { ok: false, message: 'Ação exclusiva de leads.' });
+  const sb = _supabase();
+  const [lead, msgs] = await Promise.all([
+    sb.from('leads').select('*').eq('id', c.leadId).maybeSingle(),
+    sb.from('leads_mensagens').select('id, texto, criado_em')
+      .eq('lead_id', c.leadId).eq('tipo', 'mensagem_admin')
+      .order('criado_em', { ascending: false }).limit(20),
+  ]);
+  if (lead.error) throw new Error('leads: ' + lead.error.message);
+  if (!lead.data) return json(res, 404, { ok: false, message: 'Destinatário não encontrado.' });
+  if (msgs.error) console.warn('[app-lead] mensagens:', msgs.error.message);
+  const { mensagem, mensagem_resposta, motivo_descadastro, ...dados } = lead.data;
+  return json(res, 200, { ok: true, lead: dados, mensagens: msgs.data || [] });
+}
+
 async function _handleApp(req, res, acao) {
   try {
+    if (acao === 'app-lead') return await _handleAppLead(req, res);
     if (acao === 'app-academia-convite') return await _handleAppAcademiaConvite(req, res);
     if (acao === 'app-push') return await _handleAppPush(req, res);
     if (acao === 'app-vitrine') return await _handleAppVitrine(req, res);
@@ -2547,7 +2567,7 @@ async function _handleQuizDetalhesEdicao(req, res) {
 export default async function handler(req, res) {
   try {
     if (process.env.MP_DEBUG === 'true') {
-      console.info('DEBUG MP token type:', getMpTokenType());
+      //console.info('DEBUG MP token type:', getMpTokenType());
     }
 
     // Ler raw body como string (necessário para HMAC e para webhooks)
@@ -2569,7 +2589,7 @@ export default async function handler(req, res) {
       'quiz-historico', 'quiz-resumo-geral','quiz-detalhes-edicao', 'regenerar-token-ativacao', 'admin-enviar-link-acesso', 'solicitar-link-acesso',
       'quiz-iniciar', 'quiz-abandonar',
       'app-registrar-acesso', 'app-reagir', 'app-feedback', 'app-grupos-ativos', 'app-token',
-      'app-vitrine', 'app-academia-convite', 'app-push', 'validar-cupom', 'admin-db'
+      'app-vitrine', 'app-academia-convite', 'app-push', 'app-lead', 'validar-cupom', 'admin-db'
     ];
 
     if (!acao || !acoesPublicas.includes(acao)) {
@@ -2693,7 +2713,7 @@ export default async function handler(req, res) {
     }
 
     // ── POST ?acao=app-* ──────────────────────────────────────────────────────
-    if (req.method === 'POST' && ['app-registrar-acesso', 'app-reagir', 'app-feedback', 'app-grupos-ativos', 'app-token', 'app-vitrine', 'app-academia-convite', 'app-push'].includes(acao)) {
+    if (req.method === 'POST' && ['app-registrar-acesso', 'app-reagir', 'app-feedback', 'app-grupos-ativos', 'app-token', 'app-vitrine', 'app-academia-convite', 'app-push', 'app-lead'].includes(acao)) {
       return _handleApp(req, res, acao);
     }
 
