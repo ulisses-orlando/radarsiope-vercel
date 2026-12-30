@@ -563,15 +563,13 @@
         const resultado = !dataCorte ? docs : docs.filter(d => { const ds = d.data_solicitacao; return ds && new Date(ds) >= dataCorte; });
         _historicoCache = resultado; _historicoCacheTs = Date.now(); return resultado;
       } else {
-        const leadId = parseInt(user.uid, 10); if (!leadId) return []; let dataCorte = null;
-        try { 
-          const { data: leadRow } = await window.supabase.from('leads').select('data_criacao').eq('id', leadId).single(); 
-          if (leadRow?.data_criacao) dataCorte = new Date(leadRow.data_criacao); 
-        } catch (e) { 
-          console.warn('[faleConosco] data_criacao lead:', e.message); 
-        }
-        let query = window.supabase.from('leads_mensagens').select('*').eq('lead_id', leadId).eq('tipo', 'mensagem_admin').order('criado_em', { ascending: false }).limit(20);
-        const { data, error } = await query; if (error) throw new Error(error.message);
+        const resp = await fetch('/api/pagamentoMP?acao=app-lead', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(window._credApp?.() || {}),
+        });
+        const r = await resp.json().catch(() => ({}));
+        if (!resp.ok || !r.ok) throw new Error(r.message || 'HTTP ' + resp.status);
+        const data = r.mensagens;
         // Converte para o formato dos cards "Equipe Radar SIOPE" (somente leitura para o lead)
         const resultado = (data || []).map(m => ({ id: String(m.id), tipo: 'mensagem_admin', descricao: m.texto, data_solicitacao: m.criado_em, lida: false }));
         _historicoCache = resultado; _historicoCacheTs = Date.now(); return resultado;      }

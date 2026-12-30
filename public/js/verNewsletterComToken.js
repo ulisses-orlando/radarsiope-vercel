@@ -2720,16 +2720,11 @@ async function VerNewsletterComToken() {
 
       segmento = "assinantes";
     } else {
-      // ✅ Lead → Supabase
-      const { data: leadData, error: leadError } = await window.supabase
-        .from('leads')
-        .select('*')
-        .eq('id', uid)
-        .single();
+      // ✅ Lead → servidor
+      const _rl = await _chamarApp('app-lead');
+      if (!_rl?.ok) { mostrarErro('Destinatário não encontrado.'); return; }
 
-      if (leadError || !leadData) { mostrarErro('Destinatário não encontrado.'); return; }
-
-      destinatario = leadData;
+      destinatario = _rl.lead;
       segmento = "leads";
     }
 
@@ -2738,6 +2733,7 @@ async function VerNewsletterComToken() {
 
     // Registra acesso pro temporário de lead para uso em _checarSessaoCritica()
     window._leadAcessoProTemp = !assinaturaId && acesso.acessoProTemp;
+    window._leadNid = assinaturaId ? null : newsletter.id;
 
     // 9. Side effects não bloqueantes
     // registrarClique só se aplica a leads — assinantes usam o sistema de sessão
@@ -3219,6 +3215,14 @@ async function navegarParaEdicao(edicaoId) {
   mostrarLoading(true);
 
   try {
+    // Lead só abre a edição do próprio link (as regras negam as demais)
+    if (_getCtx()?.segmento === 'lead' && edicaoId !== window._leadNid) {
+      mostrarLoading(false);
+      if (appEl) appEl.style.opacity = '1';
+      _mostrarCTAConversao('nao_recebida');
+      return;
+    }
+
     // Buscar edição
     const snap = await db.collection('newsletters').doc(edicaoId).get();
     if (!snap.exists) { mostrarErro('Edição não encontrada.'); return; }
@@ -3226,29 +3230,6 @@ async function navegarParaEdicao(edicaoId) {
 
     const ctx = _getCtx();
     if (!ctx) { mostrarErro('Sessão expirada. Acesse pelo link do e-mail.'); return; }
-
-    // Verificar acesso para lead
-    if (ctx.segmento === 'lead') {
-      const { data: envio } = await window.supabase
-        .from('leads_envios')
-        .select('expira_em')
-        .eq('lead_id', ctx.uid)
-        .eq('newsletter_id', edicaoId)
-        .maybeSingle();
-
-      if (!envio) {
-        mostrarLoading(false);
-        if (appEl) appEl.style.opacity = '1';
-        _mostrarCTAConversao('nao_recebida');
-        return;
-      }
-      if (envio.expira_em && new Date() > new Date(envio.expira_em)) {
-        mostrarLoading(false);
-        if (appEl) appEl.style.opacity = '1';
-        _mostrarCTAConversao('expirada', newsletter.acesso_pro_horas || 24);
-        return;
-      }
-    }
 
     // Reconstruir dados do destinatário a partir do contexto
     const destinatario = {
