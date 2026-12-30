@@ -16,6 +16,44 @@ let dadosMunicipioAtual = {
   uf: null,
   vitrine: null
 };
+
+// ═══════════════════════════════════════════════════════════════════════════
+// CACHE da vitrine global (Supabase) — renova a cada 5 min
+// ═══════════════════════════════════════════════════════════════════════════
+const VITRINE_CACHE_TTL = 5 * 60 * 1000; // 5 minutos
+
+async function _buscarVitrineGlobal() {
+  // 1. Tenta cache local
+  try {
+    const cached = JSON.parse(localStorage.getItem('rs_vitrine_cache') || 'null');
+    if (cached && (Date.now() - cached.ts) < VITRINE_CACHE_TTL) {
+      return cached.data;
+    }
+  } catch {}
+  
+  // 2. Busca do Supabase
+  try {
+    const { data, error } = await window.supabase
+      .from('config_vitrine_indicadores')
+      .select('*')
+      .eq('vitrine_id', 1)
+      .order('ordem', { ascending: true });
+    
+    if (error || !data) return [];
+    
+    // 3. Salva no cache
+    localStorage.setItem('rs_vitrine_cache', JSON.stringify({
+      data: data || [],
+      ts: Date.now()
+    }));
+    
+    return data || [];
+  } catch (e) {
+    console.warn('[vitrine] Erro ao buscar config global:', e);
+    return [];
+  }
+}
+
 // ─── Contexto dinâmico para o Chat (evita referência a edição antiga) ─────
 window._chatContext = { nid: null, uid: null, edicaoNum: null };
 // ─── Município ativo no seletor multi-município ────────────────────────────
@@ -273,9 +311,25 @@ function getParams() {
 
 // ─── UI helpers ───────────────────────────────────────────────────────────────
 
+let _timerConexaoLenta = null;
+
+function definirEtapa(msg) {
+  const el = document.getElementById('rs-loading-msg');
+  if (el) el.textContent = msg;
+}
+
 function mostrarLoading(sim) {
   const el = document.getElementById('rs-loading');
   if (el) el.style.display = sim ? 'flex' : 'none';
+
+  clearTimeout(_timerConexaoLenta);
+  const lento = document.getElementById('rs-loading-lento');
+  if (lento) lento.hidden = true;
+
+  if (sim) {
+    definirEtapa('Carregando o conteúdo…');
+    _timerConexaoLenta = setTimeout(() => { if (lento) lento.hidden = false; }, 8000);
+  }
 }
 
 function mostrarErro(msg, detalhe = '') {
@@ -380,6 +434,56 @@ async function montarBlocos(newsletter, dados, segmento) {
   return aplicarPlaceholders(htmlFinal, dados);
 }
 
+// ─── Drip semanal: verifica se edição está liberada para o assinante ─────────
+// Regras:
+//   - formato === 'extra' (ou ausente/null): sempre liberada
+//   - formato === 'regular': liberada 1 por semana a partir de data_ativacao
+//   - Leads: apenas a edição vitrine (vitrine_leads === true) + extras
+
+function _edicaoLiberadaParaAssinante(edicao, dataAtivacao) {
+  if (!dataAtivacao) return true; // sem data de ativação: libera tudo (segurança)
+  if (edicao.formato === 'extra') return true;
+
+  const numero = parseInt(edicao.numero, 10);
+  if (!numero || isNaN(numero)) return true; // numero inválido → trata como extra
+
+  const msAtivacao = dataAtivacao instanceof Date
+    ? dataAtivacao.getTime()
+    : (dataAtivacao.toDate ? dataAtivacao.toDate().getTime() : Number(dataAtivacao));
+
+  const semanasDesdeAtivacao = Math.floor(
+    (Date.now() - msAtivacao) / (7 * 24 * 60 * 60 * 1000)
+  );
+  return numero <= semanasDesdeAtivacao + 1;
+}
+
+function _edicaoLiberadaParaLead(edicao) {
+  if (edicao.formato === 'extra') return true;
+  return edicao.vitrine_leads === true;
+}
+
+// Estado de liberação de uma edição sugerida pelo chat.
+// Assinante: drip semanal (mesma regra da trilha). Lead: vitrine + extras.
+function _rsEstadoLiberacaoSugerida(edicaoSugerida) {
+  if (window._radarUser?.segmento !== 'assinante') {
+    return { liberada: _edicaoLiberadaParaLead(edicaoSugerida), dataLiberacao: null, lead: true };
+  }
+  let dataAtivacao = null;
+  try {
+    const sess = JSON.parse(localStorage.getItem('rs_pwa_session') || '{}');
+    dataAtivacao = sess.data_ativacao ? new Date(sess.data_ativacao) : null;
+    if (dataAtivacao && isNaN(dataAtivacao.getTime())) dataAtivacao = null;
+  } catch (e) { dataAtivacao = null; }
+
+  const liberada = _edicaoLiberadaParaAssinante(edicaoSugerida, dataAtivacao);
+  let dataLiberacao = null;
+  if (!liberada && dataAtivacao) {
+    const numero = parseInt(edicaoSugerida.numero, 10);
+    dataLiberacao = new Date(dataAtivacao.getTime() + (numero - 1) * 7 * 24 * 60 * 60 * 1000);
+  }
+  return { liberada, dataLiberacao, lead: false };
+}
+
 // ─── Regras de acesso por segmento / plano ────────────────────────────────────
 
 function detectarAcesso(destinatario, newsletter, segmento, envio) {
@@ -420,7 +524,10 @@ function detectarAcesso(destinatario, newsletter, segmento, envio) {
     temMapaMental: isAssinante ? !!features.newsletter_mapa_mental : acessoProTemp,
     temAlertas: isAssinante && !!features.alertas_prioritarios,
     temChat: isAssinante ? !!features.pergunta_edicao : acessoProTemp,
+    limiteChat: isAssinante ? (Number(features.pergunta_edicao) || 0) : (acessoProTemp ? 2 : 0),
     temRelatorio: isAssinante ? !!features.relatorio_conformidade : acessoProTemp,
+    temCalendario: isAssinante ? !!features.calendario : acessoProTemp,
+    temParecerFundeb: isAssinante && !!features.parecer_fundeb,
     blurMunicipio: !isAssinante && !acessoProTemp,
     truncarTexto: !isAssinante && !acessoProTemp,
     modoPadrao: isAssinante && window.innerWidth > 768 ? 'completo' : 'rapido',
@@ -451,6 +558,32 @@ function renderModoRapido(newsletter, acesso) {
     document.getElementById('rs-toggle-modo')?.style.setProperty('display', 'none');
     trocarModo('completo');
     return;
+  }
+
+  // Resumo da edição (texto livre, sem HTML) — aparece antes do título "Pontos-chave"
+  const secaoRapido = document.getElementById('modo-rapido');
+  if (secaoRapido) {
+    let wrap = document.getElementById('rs-resumo-edicao-wrap');
+    if (newsletter.resumo) {
+      if (!wrap) {
+        secaoRapido.insertAdjacentHTML('afterbegin', `
+            <div id="rs-resumo-edicao-wrap">
+              <div class="rs-section-header">
+                <span>📝</span>
+                <h2>Resumo</h2>
+              </div>
+              <div class="rs-section-body">
+                <p id="rs-resumo-edicao" style="font-size:15px;line-height:1.6;color:var(--rs-text);margin:0">${_esc(newsletter.resumo)}</p>
+              </div>
+            </div>`);
+      } else {
+        const txt = document.getElementById('rs-resumo-edicao');
+        if (txt) txt.textContent = newsletter.resumo;
+        wrap.style.display = '';
+      }
+    } else if (wrap) {
+      wrap.style.display = 'none';
+    }
   }
 
   const visiveis = (acesso.isAssinante || acesso.acessoProTemp) ? bullets : bullets.slice(0, 2);
@@ -540,7 +673,6 @@ async function renderModoCompleto(newsletter, dados, segmento, acesso) {
 }
 
 // ─── Município (API v2: getResumoMunicipio + renderSecaoMunicipio) ─────────────
-
 async function renderMunicipio(destinatario, acesso, newsletter) {
   const container = document.getElementById('municipio-conteudo');
   const titulo = document.getElementById('municipio-titulo');
@@ -599,15 +731,19 @@ async function renderMunicipio(destinatario, acesso, newsletter) {
     SM.renderSecaoMunicipio({ container, blur: acesso.blurMunicipio, resumo, nomeMunicipio: nome, uf });
 
     if (resumo && cod && (acesso.isAssinante || acesso.acessoProTemp)) {
-      dadosMunicipioAtual = { cod_municipio: cod, nome, uf, vitrine: newsletter?.vitrine || null };
+      // ✅ BUSCA VITRINE GLOBAL (Supabase) — não mais da newsletter
+      const temFeatureMunicipios = !!destinatario.features?.max_municipios || acesso.acessoProTemp;
+      const vitrine = temFeatureMunicipios ? await _buscarVitrineGlobal() : [];
+      
+      dadosMunicipioAtual = { cod_municipio: _normalizarCod(cod), nome, uf, vitrine };
       if (btn) btn.style.display = 'block';
     } else {
-      dadosMunicipioAtual = { cod_municipio: null, nome: null, uf: null };
+      dadosMunicipioAtual = { cod_municipio: null, nome: null, uf: null, vitrine: null };
     }
 
-    if ((acesso.isAssinante || acesso.acessoProTemp) && resumo && cod) {
-      _injetarBotaoRelatorio(cod, nome, uf, acesso.temRelatorio);
-    }
+    /*     if ((acesso.isAssinante || acesso.acessoProTemp) && resumo && cod) {
+          _injetarBotaoRelatorio(cod, nome, uf, acesso.temRelatorio);
+        } */
 
   } catch (err) {
     console.warn('[verNL] Município falhou (não fatal):', err);
@@ -618,9 +754,15 @@ async function renderMunicipio(destinatario, acesso, newsletter) {
 
 function _injetarBotaoRelatorio(cod, nome, uf, temRelatorio) {
   // Remove grupo anterior (troca de município)
-  document.getElementById('rs-acoes-municipio')?.remove();
+  const grupoAntigo = document.getElementById('rs-acoes-municipio');
   const btnHistorico = document.getElementById('btn-toggle-historico');
-  if (!btnHistorico) return; // seção município não renderizou
+  if (grupoAntigo) {
+    if (btnHistorico && grupoAntigo.contains(btnHistorico)) {
+      grupoAntigo.parentNode?.insertBefore(btnHistorico, grupoAntigo);
+    }
+    grupoAntigo.remove();
+  }
+  if (!btnHistorico) return;
 
   // ── Wrapper flex que agrupa os dois botões ─────────────────────────────────
   const grupo = document.createElement('div');
@@ -739,7 +881,7 @@ function _renderSeletorMunicipio(tituloEl, municipiosPlano, destinatario, acesso
     // Volta ao resumo se estava no histórico
     if (resumoEl) resumoEl.style.display = 'block';
     if (historicoEl) historicoEl.style.display = 'none';
-    if (btn) { btn.style.display = 'none'; btn.innerHTML = '📈 Ver série histórica completa'; }
+    if (btn) { btn.style.display = 'none'; btn.innerHTML = '📈 Ver série histórica'; }
 
     SM.renderSkeleton(container);
 
@@ -754,15 +896,19 @@ function _renderSeletorMunicipio(tituloEl, municipiosPlano, destinatario, acesso
       });
 
       if (resumo && (acesso.isAssinante || acesso.acessoProTemp)) {
+        // ✅ BUSCA VITRINE GLOBAL (Supabase) — não mais da newsletter
+        const temFeatureMunicipios = !!destinatario.features?.max_municipios || acesso.acessoProTemp;
+        const vitrine = temFeatureMunicipios ? await _buscarVitrineGlobal() : [];
+        
         dadosMunicipioAtual = {
-          cod_municipio: novo.cod_municipio,
+          cod_municipio: _normalizarCod(novo.cod_municipio),
           nome: novo.nome,
           uf: novo.uf || '',
-          vitrine: newsletter?.vitrine || null,
+          vitrine,
         };
         if (btn) btn.style.display = 'block';
       } else {
-        dadosMunicipioAtual = { cod_municipio: null, nome: null, uf: null };
+        dadosMunicipioAtual = { cod_municipio: null, nome: null, uf: null, vitrine: null };
       }
       // Sincroniza o dataset do botão de relatório com o município selecionado
       const btnRel = document.getElementById('btn-relatorio-conformidade');
@@ -1104,6 +1250,32 @@ const REACTIONS = [
   { emoji: '🤩', label: 'Excelente', key: 'excelente' },
 ];
 
+// Chama as ações app-* do servidor. Lead: uid + env + token (guardados em memória
+// em window._leadAuth ao abrir o link). Assinante: uid + session_id da sessão.
+// Nunca lança: retorna { ok:false, motivo? } em falha de rede ou resposta de erro.
+async function _chamarApp(acao, extra = {}) {
+  try {
+    let cred = null;
+    if (window._leadAuth) {
+      cred = { ...window._leadAuth };
+    } else {
+      const sess = JSON.parse(localStorage.getItem('rs_pwa_session') || '{}');
+      const session_id = sessionStorage.getItem('rs_tab_session_id') || sess.session_id;
+      if (sess.uid && session_id) cred = { uid: sess.uid, session_id };
+    }
+    if (!cred) return { ok: false, motivo: 'identificacao_ausente' };
+    const resp = await fetch('/api/pagamentoMP?acao=' + encodeURIComponent(acao), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...cred, ...extra }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    return resp.ok ? data : { ok: false, ...data };
+  } catch (e) {
+    return { ok: false, motivo: 'rede' };
+  }
+}
+
 async function renderReactions(nid, uid) {
   const wrap = document.getElementById('reactions-wrap');
   if (!wrap) return;
@@ -1116,7 +1288,6 @@ async function renderReactions(nid, uid) {
   let minha = null;
 
   try {
-    await db.collection('newsletters').doc(nid).get(); // mantém listener ativo
     // Chave inclui nid + uid para isolar voto por edição e por usuário
     minha = localStorage.getItem(`rs_rx_${nid}_${uid || 'anon'}`);
   } catch (e) { /* não fatal */ }
@@ -1164,19 +1335,15 @@ async function renderReactions(nid, uid) {
       setTimeout(() => { if (fb) fb.textContent = ''; }, 2500);
     }
 
-    // Persiste no Firestore com increment atômico (evita race condition)
+    // Persiste no servidor (voto anterior e contadores são controlados lá)
     try {
-      const upd = {};
-      if (anterior === key) {
-        // Desvoto
-        upd[`reactions.${key}`] = firebase.firestore.FieldValue.increment(-1);
-      } else {
-        // Voto novo
-        upd[`reactions.${key}`] = firebase.firestore.FieldValue.increment(1);
-        // Remove voto anterior se existia
-        if (anterior) upd[`reactions.${anterior}`] = firebase.firestore.FieldValue.increment(-1);
+      const r = await _chamarApp('app-reagir', { newsletterId, chave: key });
+      if (r?.ok) {
+        // Sincroniza com a decisão do servidor (autoridade do voto)
+        if (r.minha) localStorage.setItem(lsKey, r.minha); else localStorage.removeItem(lsKey);
+        minha = r.minha || null;
+        pintar();
       }
-      await db.collection('newsletters').doc(newsletterId).update(upd);
     } catch (e) { /* não fatal */ }
   };
 }
@@ -1386,13 +1553,8 @@ async function _marcarLinksVisualizados() {
     const ctx = window._radarUser;
     if (!ctx?.uid || !ctx.assinaturaId) return;
 
-    const assinRef = db.collection('usuarios')
-      .doc(ctx.uid)
-      .collection('assinaturas')
-      .doc(ctx.assinaturaId);
-
-    // Atualiza flag diretamente na raiz
-    await assinRef.update({ links_grupos_ativos: true });
+    // assinaturaId é resolvido no servidor a partir da sessão
+    await _chamarApp('app-grupos-ativos');
   } catch (err) {
     console.warn('[verNL] Falha ao marcar links como visualizados:', err);
   }
@@ -1419,6 +1581,7 @@ function publicarRadarUser(destinatario, segmento, assinaturaId) {
     segmento: isAssinante ? 'assinante' : 'lead',
     plano_slug: destinatario.plano_slug || null,
     features: destinatario.features || {},
+    tiposInclusos: destinatario.tiposInclusos || [], // [{id, nome, icone}] — tipos de newsletter da assinatura
     uf: destinatario.cod_uf || '',
     municipio_cod: destinatario.cod_municipio || '',
     municipio_nome: destinatario.nome_municipio || '',
@@ -1432,17 +1595,22 @@ function publicarRadarUser(destinatario, segmento, assinaturaId) {
   try {
     const sessaoExistente = JSON.parse(localStorage.getItem('rs_pwa_session') || '{}');
     const novaSessao = {
-      ...sessaoExistente, // ← mantém dados antigos
+      ...sessaoExistente, // ← mantém dados antigos (inclui data_ativacao se já gravada)
       uid,
       assinaturaId: assinaturaId || null,
       segmento: isAssinante ? 'assinante' : 'lead',
       // Atualiza apenas os campos que realmente mudaram
       ...(destinatario.plano_slug && { plano_slug: destinatario.plano_slug }),
       ...(destinatario.features && { features: destinatario.features }),
+      ...(destinatario.tiposInclusos && { tiposInclusos: destinatario.tiposInclusos }),
       ...(destinatario.cod_uf && { cod_uf: destinatario.cod_uf }),
       ...(destinatario.cod_municipio && { cod_municipio: destinatario.cod_municipio }),
       ...(destinatario.nome_municipio && { nome_municipio: destinatario.nome_municipio }),
       ...(destinatario.perfil && { perfil: destinatario.perfil }),
+      // data_ativacao: só grava se ainda não existir (preserva a data real de entrada)
+      ...(!sessaoExistente.data_ativacao && isAssinante && {
+        data_ativacao: destinatario.data_ativacao || new Date().toISOString()
+      }),
     };
     localStorage.setItem('rs_pwa_session', JSON.stringify(novaSessao));
   } catch (e) { /* ignora se localStorage bloqueado */ }
@@ -1469,9 +1637,14 @@ document.addEventListener('visibilitychange', () => {
 });
 
 async function _checarSessaoCritica() {
+  // ✅ MODO PREVIEW: bypass completo da validação de sessão
+  if (window._isPreviewMode === true) return true;
 
   // Lead com acesso pro temporário: verificação de sessão de assinante não se aplica
   if (window._leadAcessoProTemp === true) return true;
+
+  // Lead sem pro temporário: não tem sessão; cada painel mostra o próprio convite para assinar
+  if (window._radarUser && window._radarUser.segmento !== 'assinante') return true;
 
   // Se sessão já foi bloqueada nesta aba, exibe sheet e nega acesso direto
   if (_sessaoBloqueada) {
@@ -1521,21 +1694,52 @@ async function _checarSessaoCritica() {
 
 // ─── Validação + Reprodução de Áudio (Ponto Crítico) ───────────────────────
 async function validarETocarAudio(url, btn) {
-  // 🔒 Valida sessão antes de liberar o player
-  if (await _checarSessaoCritica()) {
-    const wrap = btn.parentElement;
-    btn.style.display = 'none'; // Esconde botão
 
-    // Injeta player nativo dinamicamente
+  // ✅ MODO PREVIEW: bypass completo, sem validação de sessão
+  if (window._isPreviewMode === true) {
+    const wrap = btn.parentElement;
+    btn.style.display = 'none';
+
     const audio = document.createElement('audio');
     audio.controls = true;
+    audio.preload = 'auto';
     audio.src = url;
-    audio.preload = 'metadata';
     audio.style.cssText = 'width:100%;border-radius:8px;outline:none;';
     wrap.appendChild(audio);
 
-    // Tenta iniciar reprodução automaticamente após validação
-    try { await audio.play(); } catch (e) { /* autoplay bloqueado pelo browser, usuário clica manualmente */ }
+    // Tenta autoplay, se falhar mostra link de fallback
+    try {
+      await audio.play();
+    } catch (e) {
+      const fallback = document.createElement('div');
+      fallback.style.cssText = 'font-size:11px;color:#94a3b8;text-align:center;margin-top:6px;';
+      fallback.innerHTML = `<a href="${url}" target="_blank" style="color:#60A5FA;text-decoration:underline;">Clique aqui para abrir o áudio em nova aba</a>`;
+      wrap.appendChild(fallback);
+    }
+    return;
+  }
+
+  // ⚠️ FLUXO NORMAL (assinantes/leads) — com validação de sessão
+  if (await _checarSessaoCritica()) {
+    const wrap = btn.parentElement;
+    btn.style.display = 'none';
+
+    const audio = document.createElement('audio');
+    audio.controls = true;
+    audio.preload = 'metadata';
+    audio.src = url;
+    audio.style.cssText = 'width:100%;border-radius:8px;outline:none;';
+    wrap.appendChild(audio);
+
+    // Tenta autoplay, se falhar mostra link de fallback
+    try {
+      await audio.play();
+    } catch (e) {
+      const fallback = document.createElement('div');
+      fallback.style.cssText = 'font-size:11px;color:#94a3b8;text-align:center;margin-top:6px;';
+      fallback.innerHTML = `<a href="${url}" target="_blank" style="color:#60A5FA;text-decoration:underline;">Clique aqui para abrir o áudio em nova aba</a>`;
+      wrap.appendChild(fallback);
+    }
   }
 }
 window.validarETocarAudio = validarETocarAudio; // Expõe para o onclick inline
@@ -1553,7 +1757,7 @@ function _bloquearAcessoPorSessaoInativa(motivo) {
 function _mostrarSheetSessaoBloqueada(motivo) {
   document.getElementById('rs-sheet-sessao')?.remove();
 
-  const isInativa = motivo === 'assinatura_inativa';
+  const t = _textosSessao(motivo);
 
   const sheet = document.createElement('div');
   sheet.id = 'rs-sheet-sessao';
@@ -1565,37 +1769,32 @@ function _mostrarSheetSessaoBloqueada(motivo) {
     'animation:rsFadeIn .2s ease;padding:16px;box-sizing:border-box',
   ].join(';');
 
+  const btnPrimario = 'display:block;width:100%;padding:13px;background:var(--azul,#0A3D62);'
+    + 'color:#fff;border-radius:10px;font-size:14px;font-weight:700;border:none;'
+    + 'cursor:pointer;margin-bottom:10px;text-decoration:none;box-sizing:border-box';
+
   sheet.innerHTML = `
     <div style="background:var(--rs-card,#fff);border-radius:16px;
                 padding:28px 24px 24px;width:100%;max-width:380px;
                 box-shadow:0 8px 32px rgba(0,0,0,.2);
                 animation:rsScaleIn .2s cubic-bezier(.34,1.56,.64,1);
                 text-align:center">
-      <div style="font-size:32px;margin-bottom:12px">${isInativa ? '⚠️' : '📱'}</div>
+      <div style="font-size:32px;margin-bottom:12px">${t.icone}</div>
       <h3 style="margin:0 0 10px;font-size:16px;font-weight:700;
-                 color:var(--rs-texto,#0f172a)">
-        ${isInativa ? 'Assinatura encerrada' : 'Sessão desativada'}
-      </h3>
+                 color:var(--rs-texto,#0f172a)">${t.titulo}</h3>
       <p style="margin:0 0 22px;font-size:13px;line-height:1.7;
-                color:var(--rs-muted,#64748b)">
-        ${isInativa
-      ? 'Sua assinatura foi encerrada. Entre em contato com o suporte para reativar.'
-      : 'Você abriu o Radar SIOPE em muitos dispositivos simultaneamente e esta sessão foi desativada.<br><br>Para retomar o acesso completo, abra o link recebido por e-mail.'}
-      </p>
-      ${isInativa
-      ? `<a href="/contato.html" target="_blank" rel="noopener"
-              style="display:block;padding:13px;background:var(--azul,#0A3D62);
-                     color:#fff;border-radius:10px;font-size:14px;font-weight:700;
-                     text-decoration:none;margin-bottom:10px">
-             Falar com o suporte →
-           </a>`
-      : `<button onclick="_abrirEmailAcesso()"
-                  style="display:block;width:100%;padding:13px;
-                         background:var(--azul,#0A3D62);color:#fff;border-radius:10px;
-                         font-size:14px;font-weight:700;border:none;cursor:pointer;
-                         margin-bottom:10px">
-             📧 Abrir meu e-mail para novo acesso
-           </button>`}
+                color:var(--rs-muted,#64748b)">${t.texto}</p>
+      ${t.link ? `
+      <button id="rs-sheet-btn-link" onclick="_sheetReceberLink()" style="${btnPrimario}">
+        📧 Receber novo link por e-mail
+      </button>
+      <p id="rs-sheet-link-msg"
+         style="display:none;margin:0 0 12px;font-size:12px;line-height:1.6;
+                color:var(--rs-muted,#64748b)"></p>` : ''}
+      ${t.suporte ? `
+      <a href="/capturaLead.html" target="_blank" rel="noopener" style="${btnPrimario}">
+        Falar com o suporte →
+      </a>` : ''}
       <button onclick="_fecharSheetSessao()"
               style="display:block;width:100%;padding:11px;
                      background:transparent;color:var(--rs-muted,#64748b);
@@ -1619,15 +1818,199 @@ function _fecharSheetSessao() {
 }
 
 function _abrirEmailAcesso(e) {
-  e.preventDefault();
-  // Tenta abrir o cliente de e-mail na caixa de entrada (sem compor e-mail novo)
-  // Fallback útil: abre a aba de e-mail para o usuário encontrar o link do Radar
+  if (e && typeof e.preventDefault === 'function') e.preventDefault();
   window.open('https://mail.google.com', '_blank');
-  // Para outros clientes, deixa o mailto como href padrão
 }
 
 window._fecharSheetSessao = _fecharSheetSessao;
 window._abrirEmailAcesso = _abrirEmailAcesso;
+
+
+// ─── Acesso por link: textos por motivo, pedido de novo link e tela de entrada ─────
+// Motivos devolvidos por validar-sessao (desativado_motivo) → texto e ações da folha.
+function _textosSessao(motivo) {
+  switch (motivo) {
+    case 'limite_dispositivos':
+      return {
+        icone: '📱', titulo: 'Acesso substituído',
+        texto: 'Sua assinatura atingiu o limite de aparelhos e este era o menos usado recentemente.<br><br>Peça um novo link para voltar a usar o Radar SIOPE aqui.',
+        link: true, suporte: false,
+      };
+    case 'inatividade':
+      return {
+        icone: '⏳', titulo: 'Sessão encerrada por inatividade',
+        texto: 'Por segurança, o acesso de um aparelho é encerrado após 45 dias sem uso.<br><br>Peça um novo link para continuar.',
+        link: true, suporte: false,
+      };
+    case 'logout_usuario':
+      return {
+        icone: '👋', titulo: 'Você saiu deste aparelho',
+        texto: 'Para entrar novamente, peça um novo link de acesso por e-mail.',
+        link: true, suporte: false,
+      };
+    case 'revogado_admin':
+      return {
+        icone: '🔒', titulo: 'Acesso encerrado pelo suporte',
+        texto: 'O acesso deste aparelho foi encerrado pela nossa equipe. Você pode pedir um novo link ou falar com o suporte.',
+        link: true, suporte: true,
+      };
+    case 'cancelamento_admin':
+      return {
+        icone: '🔒', titulo: 'Acesso encerrado pelo suporte',
+        texto: 'O acesso deste aparelho foi encerrado pela nossa equipe. Fale com o suporte para entender o motivo.',
+        link: false, suporte: true,
+      };
+    case 'assinatura_inativa':
+      return {
+        icone: '⚠️', titulo: 'Assinatura encerrada',
+        texto: 'Sua assinatura foi encerrada. Entre em contato com o suporte para reativar.',
+        link: false, suporte: true,
+      };
+    default:
+      return {
+        icone: '📱', titulo: 'Não foi possível confirmar sua sessão',
+        texto: 'Peça um novo link de acesso por e-mail para continuar.',
+        link: true, suporte: false,
+      };
+  }
+}
+
+function _emailSalvo() {
+  try { return JSON.parse(localStorage.getItem('rs_pwa_session') || '{}')?.email || ''; }
+  catch (e) { return ''; }
+}
+
+// Pede ao servidor o link de acesso por e-mail (resposta neutra: não revela se o e-mail existe)
+async function _enviarLinkPorEmail(email, msgEl, btnEl) {
+  const _msg = (texto, erro) => {
+    if (!msgEl) return;
+    msgEl.style.display = 'block';
+    msgEl.style.color = erro ? '#b91c1c' : 'var(--rs-muted,#64748b)';
+    msgEl.textContent = texto;
+  };
+
+  const e = String(email || '').trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) {
+    _msg('Informe um e-mail válido.', true);
+    return;
+  }
+
+  if (btnEl) { btnEl.disabled = true; btnEl.style.opacity = '.6'; }
+  try {
+    const resp = await fetch('/api/pagamentoMP?acao=solicitar-link-acesso', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: e }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (resp.ok && data.ok) {
+      _msg(data.message || 'Se existir uma assinatura ativa para este e-mail, enviamos o link de acesso.', false);
+      // mantém o botão travado: o servidor só aceita novo envio após o intervalo mínimo
+    } else {
+      _msg(data.message || 'Não foi possível enviar agora. Tente novamente em instantes.', true);
+      if (btnEl) { btnEl.disabled = false; btnEl.style.opacity = '1'; }
+    }
+  } catch (err) {
+    _msg('Sem conexão. Verifique sua internet e tente novamente.', true);
+    if (btnEl) { btnEl.disabled = false; btnEl.style.opacity = '1'; }
+  }
+}
+
+// Botão "Receber novo link" da folha de bloqueio: usa o e-mail já salvo no aparelho
+async function _sheetReceberLink() {
+  const email = _emailSalvo();
+  if (!email) {
+    // Sem e-mail salvo: troca a folha pela tela de entrada (que pede o e-mail)
+    document.getElementById('rs-sheet-sessao')?.remove();
+    document.body.style.overflow = '';
+    _mostrarTelaAcesso({});
+    return;
+  }
+  await _enviarLinkPorEmail(
+    email,
+    document.getElementById('rs-sheet-link-msg'),
+    document.getElementById('rs-sheet-btn-link')
+  );
+}
+
+async function _telaAcessoEnviar() {
+  await _enviarLinkPorEmail(
+    document.getElementById('rs-acesso-email')?.value,
+    document.getElementById('rs-acesso-msg'),
+    document.getElementById('rs-acesso-btn')
+  );
+}
+
+// Tela de entrada: aparece quando não há sessão neste aparelho (ou o link não vale mais)
+function _mostrarTelaAcesso(opts = {}) {
+  mostrarLoading(false);
+  document.getElementById('rs-sheet-sessao')?.remove();
+  document.getElementById('rs-tela-acesso')?.remove();
+
+  const _attr = (v) => String(v || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+  const email = opts.email || _emailSalvo() || '';
+  const titulo = opts.titulo || 'Acesse sua conta';
+  const texto = opts.texto
+    || 'Informe o e-mail da sua assinatura e enviamos um link de acesso.<br>'
+    + 'Se você está no período de teste, abra novamente o link que recebeu por e-mail.';
+
+  const el = document.createElement('div');
+  el.id = 'rs-tela-acesso';
+  el.style.cssText = [
+    'position:fixed;inset:0;z-index:9990',
+    'display:flex;align-items:center;justify-content:center',
+    'background:var(--rs-bg,#f1f5f9);padding:16px;box-sizing:border-box',
+  ].join(';');
+
+  el.innerHTML = `
+    <div style="background:var(--rs-card,#fff);border-radius:16px;
+                padding:28px 24px 24px;width:100%;max-width:380px;
+                box-shadow:0 8px 32px rgba(0,0,0,.12);text-align:center">
+      <div style="font-size:32px;margin-bottom:12px">🔑</div>
+      <h3 style="margin:0 0 10px;font-size:16px;font-weight:700;
+                 color:var(--rs-texto,#0f172a)">${titulo}</h3>
+      <p style="margin:0 0 18px;font-size:13px;line-height:1.7;
+                color:var(--rs-muted,#64748b)">${texto}</p>
+      <input id="rs-acesso-email" type="email" inputmode="email" autocomplete="email"
+             placeholder="E-mail da sua assinatura" value="${_attr(email)}"
+             style="width:100%;box-sizing:border-box;padding:12px;margin-bottom:12px;
+                    border:1px solid var(--rs-borda,#cbd5e1);border-radius:10px;
+                    font-size:14px;background:transparent;color:var(--rs-texto,#0f172a)">
+      <button id="rs-acesso-btn" onclick="_telaAcessoEnviar()"
+              style="display:block;width:100%;padding:13px;background:var(--azul,#0A3D62);
+                     color:#fff;border-radius:10px;font-size:14px;font-weight:700;
+                     border:none;cursor:pointer;margin-bottom:10px">
+        📧 Receber link por e-mail
+      </button>
+      <p id="rs-acesso-msg"
+         style="display:none;margin:0 0 12px;font-size:12px;line-height:1.6;
+                color:var(--rs-muted,#64748b)"></p>
+      <a href="/assinatura.html"
+         style="font-size:12px;color:var(--rs-muted,#64748b)">Ainda não é assinante? Conheça os planos</a>
+    </div>`;
+  document.body.appendChild(el);
+}
+
+// Valida a sessão local sem exibir nada (usado ao abrir um link de acesso no aparelho
+// que já tem sessão). Em dúvida (rede/servidor), considera válida.
+async function _validarSessaoSilencioso(sess) {
+  try {
+    const resp = await fetch('/api/pagamentoMP?acao=validar-sessao', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uid: sess.uid, session_id: sess.session_id }),
+    });
+    if (!resp.ok && resp.status >= 500) return true;
+    const data = await resp.json().catch(() => null);
+    return !data ? true : data.valido === true;
+  } catch (e) {
+    return true;
+  }
+}
+
+window._sheetReceberLink = _sheetReceberLink;
+window._telaAcessoEnviar = _telaAcessoEnviar;
+window._mostrarTelaAcesso = _mostrarTelaAcesso;
 
 // ─── Validação de sessão em background (uma vez a cada 4h) ───────────────
 async function _validarSessaoBackground(sessao) {
@@ -1655,7 +2038,14 @@ async function _validarSessaoBackground(sessao) {
     }
 
     // Atualiza dados da sessão (plano/features)
-    const sessaoAtualizada = { ...sessao, validado_em: Date.now(), ...(data.plano_slug && { plano_slug: data.plano_slug }), ...(data.features && { features: data.features }) };
+    const sessaoAtualizada = {
+      ...sessao,
+      validado_em: Date.now(),
+      ...(data.plano_slug && { plano_slug: data.plano_slug }),
+      ...(data.features && { features: data.features }),
+      ...(data.municipios_plano && { municipios_plano: data.municipios_plano }),
+    };
+
     localStorage.setItem('rs_pwa_session', JSON.stringify(sessaoAtualizada));
   } catch (e) {
     console.warn('[verNL] Validação background offline:', e.message);
@@ -1677,9 +2067,10 @@ async function _tentarModoAssinante(dadosSessao) {
       try { sessionStorage.setItem('rs_tab_session_id', sessao.session_id); } catch (e) { }
     }
     if (!(await _checarSessaoCritica())) return false;
+    await window.garantirAuth?.();
 
     // Inicia validação em background (silenciosa para atualizar features)
-    _validarSessaoBackground(sessao);
+    _validarSessaoBackground(sessao); 
 
     // Monta destinatário a partir da sessão local
     const destinatario = {
@@ -1688,6 +2079,7 @@ async function _tentarModoAssinante(dadosSessao) {
       email: sessao.email || '',
       plano_slug: sessao.plano_slug || null,
       features: sessao.features || {},
+      tiposInclusos: sessao.tiposInclusos || [],
       cod_uf: sessao.cod_uf || '',
       cod_municipio: sessao.cod_municipio || '',
       nome_municipio: sessao.nome_municipio || '',
@@ -1696,21 +2088,32 @@ async function _tentarModoAssinante(dadosSessao) {
 
     publicarRadarUser(destinatario, 'assinantes', sessao.assinaturaId);
 
-    // Busca edição mais recente publicada
-    const snap = await db.collection('newsletters')
+    definirEtapa('Carregando a edição…');
+
+    // Busca edições publicadas e aplica drip semanal
+    const dataAtivacao = sessao.data_ativacao
+      ? new Date(sessao.data_ativacao)
+      : null;
+
+    const snapTodas = await db.collection('newsletters')
       .where('enviada', '==', true)
       .orderBy('data_publicacao', 'desc')
-      .limit(1)
+      .limit(50)
       .get();
 
-    if (snap.empty) {
-      // Nenhuma edição publicada ainda → exibe app sem edição
+    const edicoesLiberadas = snapTodas.docs
+      .map(d => ({ id: d.id, ...d.data() }))
+      .filter(ed => _edicaoLiberadaParaAssinante(ed, dataAtivacao));
+
+    if (!edicoesLiberadas.length) {
       _exibirAppSemEdicao(destinatario, sessao.assinaturaId);
       return true;
     }
 
-    const newsletter = { id: snap.docs[0].id, ...snap.docs[0].data() };
+    definirEtapa('Preparando o conteúdo…');
+    const newsletter = edicoesLiberadas[0]; // já ordenado desc → mais recente liberada
     const nid = newsletter.id;
+    window._newsletterAtual = newsletter;
     const segmento = 'assinantes';
 
     // Acesso sem envio — objeto mínimo (token não necessário para assinante via sessão)
@@ -1744,17 +2147,20 @@ async function _tentarModoAssinante(dadosSessao) {
     mostrarApp();
 
     if (typeof window.QuizManager?.init === 'function') {
-      // Aguarda próximo tick para garantir que _radarUser está disponível
       setTimeout(() => {
         const user = window._radarUser;
         if (user && newsletter) {
-          window.QuizManager.init(newsletter, user);
+          if (newsletter?.quiz?.ativo) {
+            window.QuizManager.init(newsletter, user);
+          } else {
+            window.QuizManager.destruir();
+          }
         }
       }, 0);
     }
 
     iniciarChatFAB(newsletter, sessao.uid, acesso);
-    iniciarDrawer(newsletter);
+    iniciarContextoApp(newsletter);
     verificarEdicaoMaisRecente(newsletter);
 
     return true;
@@ -1829,6 +2235,23 @@ function _mostrarAvisoSessoes() {
 async function _executarAtivacaoSessao(token, uid) {
   mostrarLoading(true);
   try {
+    // Já existe sessão válida deste usuário neste aparelho → só entra (não cria outra)
+    try {
+      const _sessLocal = JSON.parse(localStorage.getItem('rs_pwa_session') || 'null');
+      if (_sessLocal?.segmento === 'assinante' && _sessLocal?.session_id && _sessLocal?.uid === uid
+        && await _validarSessaoSilencioso(_sessLocal)) {
+        try { sessionStorage.setItem('rs_tab_session_id', _sessLocal.session_id); } catch (e) { }
+        try {
+          const url = new URL(window.location.href);
+          url.searchParams.delete('ativar');
+          url.searchParams.delete('uid');
+          window.history.replaceState({}, '', url.toString());
+        } catch (e) { /* ignora */ }
+        await _tentarModoAssinante(_sessLocal);
+        return;
+      }
+    } catch (e) { /* sem sessão local utilizável: segue e abre uma nova com o link */ }
+
     const resp = await fetch('/api/pagamentoMP?acao=ativar-sessao', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1838,10 +2261,25 @@ async function _executarAtivacaoSessao(token, uid) {
     const data = await resp.json().catch(() => ({}));
 
     if (!resp.ok || !data.ok) {
-      mostrarErro(
-        '<strong>Link de ativação inválido ou expirado.</strong>',
-        (data.message || '') + ' Entre em contato com o suporte se o problema persistir.'
-      );
+      const _codigoErro = data.codigo || '';
+
+      if (_codigoErro === 'assinatura_inativa') {
+        mostrarErro(
+          '<strong>Assinatura indisponível.</strong>',
+          (data.message || 'Entre em contato com o suporte.')
+          + ' <a href="/capturaLead.html" style="color:var(--rs-gold,#c9a84c);font-weight:600">'
+          + 'Falar com o suporte</a>.'
+        );
+      } else if (resp.status >= 500 || !_codigoErro) {
+        mostrarErro('<strong>Não foi possível ativar seu acesso agora.</strong>', 'Verifique sua conexão e tente novamente em instantes.');
+      } else {
+        // token_invalido: link errado ou substituído (ex.: revogado pelo suporte)
+        _mostrarTelaAcesso({
+          titulo: 'Este link não é mais válido',
+          texto: 'Ele pode ter sido substituído por um mais recente. '
+            + 'Informe o e-mail da sua assinatura e enviamos um novo link.',
+        });
+      }
       return;
     }
 
@@ -1859,8 +2297,9 @@ async function _executarAtivacaoSessao(token, uid) {
         cod_uf: data.cod_uf,
         cod_municipio: data.cod_municipio,
         nome_municipio: data.nome_municipio,
-        perfil: data.tipo_perfil,
+        perfil: data.perfil,
         municipios_plano: data.municipios_plano || [],
+        data_ativacao: data.data_ativacao || new Date().toISOString(),
         validado_em: Date.now(),
       }));
     } catch (e) { /* ignora se localStorage bloqueado */ }
@@ -1901,10 +2340,7 @@ async function _tentarModoAlerta() {
   } catch (e) { /* ignora */ }
 
   if (!sessao || !sessao.uid) {
-    mostrarErro(
-      '<strong>Link inválido ou incompleto.</strong>',
-      'Verifique o link recebido por WhatsApp ou e-mail.'
-    );
+    _mostrarTelaAcesso({});
     return;
   }
 
@@ -1921,80 +2357,23 @@ async function _tentarModoAlerta() {
     return;
   }
 
-  // ── Assinante sem session_id (sessão mínima pós-cadastro) ─────────────────
-  // Cria sessão no servidor — ele já valida status e retorna mensagem específica.
-  if (sessao.segmento === 'assinante' && sessao.assinaturaId) {
-    try {
-      const _respSessao = await fetch('/api/pagamentoMP?acao=criar-sessao', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ uid: sessao.uid, assinaturaId: sessao.assinaturaId }),
-      });
-
-      if (!_respSessao.ok) {
-        const _errData = await _respSessao.json().catch(() => ({}));
-        // 403 = status bloqueado (pendente_pagamento, inativo, etc.)
-        mostrarErro(
-          '<strong>Acesso indisponível.</strong>',
-          _errData.message || 'Entre em contato com o suporte.'
-        );
-        return;
-      }
-
-      const _sessaoNova = await _respSessao.json();
-      if (_sessaoNova.ok) {
-        const _sessaoCompleta = {
-          uid: _sessaoNova.uid,
-          assinaturaId: _sessaoNova.assinaturaId,
-          segmento: 'assinante',
-          session_id: _sessaoNova.session_id,
-          plano_slug: _sessaoNova.plano_slug,
-          features: _sessaoNova.features,
-          municipios_plano: _sessaoNova.municipios_plano || [],
-          nome: _sessaoNova.nome,
-          email: _sessaoNova.email,
-          cod_uf: _sessaoNova.cod_uf,
-          cod_municipio: _sessaoNova.cod_municipio,
-          nome_municipio: _sessaoNova.nome_municipio,
-          perfil: _sessaoNova.perfil,
-          validado_em: Date.now(),
-        };
-        try { localStorage.setItem('rs_pwa_session', JSON.stringify(_sessaoCompleta)); } catch (e) { /* ignora */ }
-        if (_sessaoNova.aviso_limite_sessoes) _mostrarAvisoSessoes();
-        const ok = await _tentarModoAssinante(_sessaoCompleta);
-        if (!ok) mostrarErro('Erro ao carregar sua área.', 'Tente novamente em instantes.');
-      } else {
-        mostrarErro('<strong>Não foi possível iniciar sua sessão.</strong>', 'Tente novamente em instantes.');
-      }
-    } catch (err) {
-      console.error('[verNL] Erro ao criar sessão (modo alerta):', err);
-      mostrarErro('Erro ao carregar seus dados.', err.message);
-    }
+  // ── Assinante sem session_id (sessão incompleta) ──────────────────────────
+  // Não há mais criação de sessão sem o link de acesso: pede um novo link por e-mail.
+  if (sessao.segmento === 'assinante') {
+    _mostrarTelaAcesso({ email: sessao.email });
     return;
   }
 
-  // ── Lead → comportamento original ─────────────────────────────────────────
-  try {
-    const userSnap = await db.collection('usuarios').doc(sessao.uid).get();
-    if (!userSnap.exists) {
-      mostrarErro(
-        'Sessão expirada.',
-        'Acesse pelo link recebido por WhatsApp ou e-mail.'
-      );
-      return;
-    }
-    const destinatario = { _uid: userSnap.id, ...userSnap.data() };
-    publicarRadarUser(destinatario, 'leads', null);
-    _exibirAppSemEdicao(destinatario, null);
-  } catch (err) {
-    console.error('[verNL] Erro no modo alerta (lead):', err);
-    mostrarErro('Erro ao carregar seus dados.', err.message);
-  }
+  // ── Lead: sem o link não há credencial → tela de acesso ───────────────────
+  _mostrarTelaAcesso({ email: sessao.email });
 }
 
 // ─── FLUXO PRINCIPAL ──────────────────────────────────────────────────────────
 // ── Modo Preview ─────────────────────────────────────────────────────────────
 async function _executarPreview(params) {
+  // ✅ Define flag global para bypass de validação de sessão
+  window._isPreviewMode = true;
+
   mostrarLoading(true);
 
   const nid = params.get('nid');
@@ -2004,10 +2383,14 @@ async function _executarPreview(params) {
   if (!mun) { mostrarErro('Código do município ausente.'); return; }
 
   try {
+    await window.garantirAuth?.(); // preview: aguarda o login do admin
+
     // Busca newsletter
     const snap = await db.collection('newsletters').doc(nid).get();
+
     if (!snap.exists) { mostrarErro('Edição não encontrada.'); return; }
     const newsletter = { id: snap.id, ...snap.data() };
+    window._newsletterAtual = newsletter;
 
     // Tenta buscar nome do município via vw_municipio_resumo
     let nomeMun = mun;
@@ -2065,14 +2448,19 @@ async function _executarPreview(params) {
     await renderReactions(nid, 'preview');
     renderCTA(acesso, newsletter);
 
-    if (window.QuizManager && newsletter?.quiz) {
+    if (typeof window.QuizManager?.init === 'function') {
       const userParaQuiz = {
-        uid: destinatario._uid || destinatario.id || uid,
-        segmento: segmento,
+        uid: destinatario._uid || destinatario.id || 'preview',
+        segmento: 'assinantes',
         plano_slug: destinatario.plano_slug || null,
         features: destinatario.features || {}
       };
-      window.QuizManager.init(newsletter, userParaQuiz);
+      
+      if (newsletter?.quiz?.ativo) {
+        window.QuizManager.init(newsletter, userParaQuiz);
+      } else {
+        window.QuizManager.destruir();
+      }
     }
 
     // Habilita chat para testes internos (mesmo sem token de acesso válido)  
@@ -2124,8 +2512,11 @@ async function VerNewsletterComToken() {
   }
   // ─────────────────────────────────────────────────────────
 
-  // Pré-carrega config pública (cache para uso posterior)
-  await _getConfigPublica();
+  mostrarLoading(true); // inicia o contador de conexão lenta
+  definirEtapa('Verificando seu acesso…');
+
+  // Pré-carrega config pública em segundo plano (não bloqueia a abertura)
+  _getConfigPublica();
 
   // ── Detecta ativação de sessão pós-pagamento (?ativar=TOKEN&uid=UID) ────
   const _ativarToken = params.get('ativar');
@@ -2168,6 +2559,7 @@ async function VerNewsletterComToken() {
     // Assinantes → Firestore (usuarios/{uid}/assinaturas/{aid}/envios/{env})
     // Leads      → Supabase  (tabela leads_envios, id = env)
     let envio;
+    let leadEnvioNid = null; // edição vinculada ao envio do lead (conferida após carregar a edição)
 
     if (assinaturaId) {
       // ── Assinante: acesso controlado por status da assinatura (modelo de sessão).
@@ -2182,126 +2574,98 @@ async function VerNewsletterComToken() {
         })();
 
         if (!_sessaoAtual?.session_id) {
-          // Sem sessão ativa — cria uma nova (o servidor verifica se a assinatura está ativa)
-          const _respSessao = await fetch('/api/pagamentoMP?acao=criar-sessao', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ uid, assinaturaId }),
+          // Sem sessão neste aparelho: o acesso só abre pelo link de acesso do e-mail
+          // (ou por um novo link pedido na tela de entrada).
+          _mostrarTelaAcesso({
+            titulo: 'Acesse sua conta',
+            texto: 'Para ler esta edição, abra o link de acesso enviado ao seu e-mail '
+              + 'ou peça um novo abaixo.',
           });
-
-          if (!_respSessao.ok) {
-            const _errData = await _respSessao.json().catch(() => ({}));
-            if (_respSessao.status === 403) {
-              // 403 = assinatura bloqueada → mensagem específica do servidor
-              const _msgErr = _errData.message || 'Para reativar sua assinatura, entre em contato com o suporte.';
-              mostrarErro('<strong>Acesso indisponível.</strong>', _msgErr);
-              return;
-            }
-            // 4xx/5xx inesperado: continua sem sessão (benefício da dúvida)
-            console.warn('[verNL] Falha ao criar sessão (não fatal):', _errData.message);
-          } else {
-            const _sessaoNova = await _respSessao.json();
-            if (_sessaoNova.ok) {
-              try {
-                localStorage.setItem('rs_pwa_session', JSON.stringify({
-                  uid: _sessaoNova.uid,
-                  assinaturaId: _sessaoNova.assinaturaId,
-                  segmento: 'assinante',
-                  session_id: _sessaoNova.session_id,
-                  plano_slug: _sessaoNova.plano_slug,
-                  features: _sessaoNova.features,
-                  municipios_plano: _sessaoNova.municipios_plano || [],
-                  nome: _sessaoNova.nome,
-                  email: _sessaoNova.email,
-                  cod_uf: _sessaoNova.cod_uf,
-                  cod_municipio: _sessaoNova.cod_municipio,
-                  nome_municipio: _sessaoNova.nome_municipio,
-                  perfil: _sessaoNova.perfil,
-                  validado_em: Date.now(),
-                }));
-              } catch (e) { /* ignora se localStorage bloqueado */ }
-              if (_sessaoNova.aviso_limite_sessoes) _mostrarAvisoSessoes();
-            }
-          }
+          return;
         } else {
-          // Sessão existente com session_id — valida em background (a cada 24h)
+          // Sessão existente: dispara validação em background para atualizar features
           _validarSessaoBackground(_sessaoAtual);
+
+          // Garante que sessão ainda é válida antes de renderizar (bloqueante)
+          if (_sessaoAtual.session_id) {
+            try { sessionStorage.setItem('rs_tab_session_id', _sessaoAtual.session_id); } catch (e) { }
+          }
+          if (!(await _checarSessaoCritica())) {
+            // A folha de bloqueio já explica o motivo e oferece um novo link por e-mail.
+            // Mantém a sessão local: o e-mail dela é usado para pedir o novo link.
+            mostrarErro('<strong>Acesso indisponível neste aparelho.</strong>', 'Peça um novo link por e-mail para continuar.');
+            return;
+          }
         }
       } catch (e) {
         console.warn('[verNL] Erro no bootstrap de sessão (não fatal):', e.message);
       }
+      await window.garantirAuth();
     } else {
-      // ── Lead: Supabase (leads_envios) ─────────────────────────────────────
-      // env = id numérico do registro em leads_envios
-      // Usa anon key — a policy "le_select_by_token" permite SELECT onde token IS NOT NULL
-      const { data: leRow, error: leErr } = await window.supabase
-        .from('leads_envios')
-        .select('*')
-        .eq('id', env)
-        .eq('lead_id', uid)
-        .maybeSingle();
+      // ── Lead: token, validade e contagem de acessos validados no SERVIDOR ──
+      // (app-registrar-acesso é a autoridade; credenciais ficam só em memória)
+      window._leadAuth = { uid, env, token };
+      const _ra = await _chamarApp('app-registrar-acesso');
 
-      if (leErr || !leRow) {
-        mostrarErro('Envio não encontrado.',
-          'O link pode ter expirado. <a href="/assinatura.html">Assine agora</a>.');
+      if (!_ra?.ok) {
+        const _mot = _ra?.motivo;
+        if (_mot === 'expirado') {
+          mostrarErro('Este link expirou.',
+            '<a href="/assinatura.html">Assine agora</a> para continuar tendo acesso.');
+        } else if (_mot === 'compartilhamento') {
+          mostrarErro('<strong>Conteúdo exclusivo.</strong>',
+            'Identificamos múltiplos acessos. ' +
+            '<a href="/assinatura.html">Assine agora</a> para continuar tendo acesso.');
+        } else if (_mot === 'token_invalido') {
+          mostrarErro('Acesso negado.', 'Token inválido.');
+        } else if (_mot === 'envio_nao_encontrado' || _mot === 'link_invalido') {
+          mostrarErro('Envio não encontrado.',
+            'O link pode ter expirado. <a href="/assinatura.html">Assine agora</a>.');
+        } else {
+          mostrarErro('Não foi possível validar o acesso.',
+            'Verifique sua conexão e tente novamente.');
+        }
         return;
       }
 
-      // Validar token
-      if (!leRow.token_acesso || leRow.token_acesso !== token) {
-        mostrarErro('Acesso negado.', 'Token inválido.'); return;
-      }
-
-      // Validar expiração
-      if (leRow.expira_em && new Date() > new Date(leRow.expira_em)) {
-        mostrarErro('Este link expirou.',
-          '<a href="/assinatura.html">Assine agora</a> para continuar tendo acesso.');
-        return;
-      }
-
-      // Atualizar metadados (fire & forget) — anon pode UPDATE via policy le_update_acesso
-      const novoTotal = (leRow.acessos_totais || 0) + 1;
-      window.supabase
-        .from('leads_envios')
-        .update({ ultimo_acesso: new Date().toISOString(), acessos_totais: novoTotal })
-        .eq('id', env)
-        .then(() => { })
-        .catch(() => { });
-
-      // Verificar compartilhamento excessivo
-      if (novoTotal > 5) {
-        window.supabase
-          .from('leads_envios')
-          .update({ sinalizacao_compartilhamento: true })
-          .eq('id', env)
-          .then(() => { }).catch(() => { });
-        mostrarErro('<strong>Conteúdo exclusivo.</strong>',
-          'Identificamos múltiplos acessos. ' +
-          '<a href="/assinatura.html">Assine agora</a> para continuar tendo acesso.');
-        return;
-      }
-
+      await window.garantirAuth();
+      leadEnvioNid = _ra.newsletterId || null;
+      
       // Normaliza para o mesmo formato usado no restante do fluxo.
       // criado_em é a data de envio real — usada para calcular a janela de acesso pro temporário.
       envio = {
-        token_acesso: leRow.token_acesso,
-        expira_em: leRow.expira_em,
-        acessos_totais: novoTotal,
-        criado_em: leRow.criado_em || leRow.data_envio || null,
+        token_acesso: token,
+        expira_em: _ra.expiraEm,
+        acessos_totais: _ra.acessosTotais,
+        criado_em: _ra.criadoEm,
       };
     }
 
     // 6. Buscar newsletter
+    definirEtapa('Carregando a edição…');
     let newsletter;
-    if (d_nid) {
-      const snap = await db.collection('newsletters').doc(d_nid).get();
+    const idEdicao = (!assinaturaId && leadEnvioNid) || d_nid;
+    if (idEdicao) {
+      const snap = await db.collection('newsletters').doc(idEdicao).get();
       if (!snap.exists) { mostrarErro('Edição não encontrada.'); return; }
       newsletter = { id: snap.id, ...snap.data() };
     } else {
       newsletter = await buscarPorNumero(edicaoNum);
       if (!newsletter) { mostrarErro(`Edição "${edicaoNum}" não encontrada.`); return; }
     }
+
+    // Lead: a edição aberta precisa ser a vinculada ao envio (impede trocar nid/edicao_numero na URL)
+    if (!assinaturaId && leadEnvioNid && newsletter.id !== leadEnvioNid) {
+      mostrarErro('Acesso negado.',
+        'Este link não dá acesso a esta edição. <a href="/assinatura.html">Assine agora</a> para ver todas as edições.');
+      return;
+    }
+
+    // ── Salva newsletter em variável global (para o chat) ──
     const nid = newsletter.id;
+    window._newsletterAtual = newsletter;
+
+    definirEtapa('Preparando o conteúdo…');
 
     // 7. Buscar destinatário
     let destinatario = null;
@@ -2332,6 +2696,8 @@ async function VerNewsletterComToken() {
           }
 
           // features do usuário tem precedencia, mas se estiverem ausentes, usa o snapshot da assinatura 
+          // motivo: se quiser dar um agrado para um assinante posso mudar as features do assinante sem alterar as características do plano contratado 
+
           destinatario.features = destinatario.features || assinaturaData.features_snapshot || {};
           destinatario.plano_slug = assinaturaData.plano_slug || destinatario.plano_slug || null;
 
@@ -2346,6 +2712,31 @@ async function VerNewsletterComToken() {
               console.warn('[acesso] Não foi possível ler plano:', e);
             }
           }
+
+          // Resolve tipos_selecionados → tiposInclusos (id+nome+icone), gravado no localStorage
+          // pra evitar query a cada abertura do drawer de edições (ver iniciarContextoApp)
+          const tiposIds = Array.isArray(assinaturaData.tipos_selecionados)
+            ? assinaturaData.tipos_selecionados.map(String)
+            : [];
+
+          if (tiposIds.length) {
+            try {
+              // Firestore limita 'in' a 10 itens — ok por ora (4 tipos existentes)
+              const tiposSnap = await db.collection('tipo_newsletters')
+                .where(firebase.firestore.FieldPath.documentId(), 'in', tiposIds.slice(0, 10))
+                .get();
+              destinatario.tiposInclusos = tiposSnap.docs.map(d => ({
+                id: d.id,
+                nome: d.data().nome || d.id,
+                icone: d.data().icone || '📰',
+              }));
+            } catch (e) {
+              console.warn('[acesso] Não foi possível resolver tipos da assinatura:', e);
+              destinatario.tiposInclusos = [];
+            }
+          } else {
+            destinatario.tiposInclusos = [];
+          }
         }
       } catch (e) {
         console.warn('[acesso] Não foi possível ler features_snapshot da assinatura:', e);
@@ -2353,16 +2744,11 @@ async function VerNewsletterComToken() {
 
       segmento = "assinantes";
     } else {
-      // ✅ Lead → Supabase
-      const { data: leadData, error: leadError } = await window.supabase
-        .from('leads')
-        .select('*')
-        .eq('id', uid)
-        .single();
+      // ✅ Lead → servidor
+      const _rl = await _chamarApp('app-lead');
+      if (!_rl?.ok) { mostrarErro('Destinatário não encontrado.'); return; }
 
-      if (leadError || !leadData) { mostrarErro('Destinatário não encontrado.'); return; }
-
-      destinatario = leadData;
+      destinatario = _rl.lead;
       segmento = "leads";
     }
 
@@ -2371,6 +2757,7 @@ async function VerNewsletterComToken() {
 
     // Registra acesso pro temporário de lead para uso em _checarSessaoCritica()
     window._leadAcessoProTemp = !assinaturaId && acesso.acessoProTemp;
+    window._leadNid = assinaturaId ? null : newsletter.id;
 
     // 9. Side effects não bloqueantes
     // registrarClique só se aplica a leads — assinantes usam o sistema de sessão
@@ -2401,9 +2788,6 @@ async function VerNewsletterComToken() {
     renderModoRapido(newsletter, acesso);
     await renderModoCompleto(newsletter, dados, segmento, acesso);
 
-    // Avaliação por seção (sem dependência de drawer)
-    //await renderSecaoFeedbacks(newsletter);
-
     // Município em paralelo — não bloqueia o conteúdo principal
     renderMunicipio(destinatario, acesso, newsletter);
 
@@ -2414,14 +2798,19 @@ async function VerNewsletterComToken() {
     renderWatermark(destinatario, newsletter);
 
     // ─── INICIALIZAÇÃO DO QUIZ (após usuário e newsletter carregados) ─────────
-    if (window.QuizManager && newsletter?.quiz) {
+    if (typeof window.QuizManager?.init === 'function') {
       const userParaQuiz = {
         uid: destinatario._uid || destinatario.id || uid,
         segmento: segmento,
         plano_slug: destinatario.plano_slug || null,
         features: destinatario.features || {}
       };
-      window.QuizManager.init(newsletter, userParaQuiz);
+      
+      if (newsletter?.quiz?.ativo) {
+        window.QuizManager.init(newsletter, userParaQuiz);
+      } else {
+        window.QuizManager.destruir();
+      }
     }
 
     // 12. Exibe com fade-in
@@ -2437,7 +2826,7 @@ async function VerNewsletterComToken() {
     iniciarChatFAB(newsletter, uid, acesso);
 
     // 13. Iniciar drawer (após app visível)
-    iniciarDrawer(newsletter);
+    iniciarContextoApp(newsletter);
 
     // 14. Notificação de edição mais recente (somente assinante)
     if (segmento === 'assinantes') {
@@ -2515,8 +2904,10 @@ async function verHistoricoCompleto() {
         vitrineGrafContainer,
         dadosMunicipioAtual.vitrine,
         dadosMunicipioAtual.cod_municipio,
-        false   // sem blur — histórico só aparece para assinante
+        false   // sem blur — histórico só aparece para assinante ou período de teste
       );
+    } else {
+      vitrineGrafContainer?.remove(); // sem gráficos configurados: não deixa "Carregando…"
     }
   } catch (err) {
     console.error('[verNL] Erro ao carregar histórico:', err);
@@ -2576,6 +2967,42 @@ if (document.readyState === 'loading') {
   initHistoricoButton();
 }
 
+/// ─── Abertura do Relatório de Conformidade via Menu ─────────────────────────
+window._abrirRelatorioConformidade = function () {
+  const features = window._radarUser?.features || {};
+  const isAssinante = window._radarUser?.segmento === 'assinante';
+  const temAcesso = isAssinante && !!features.relatorio_conformidade;
+
+  if (!temAcesso) {
+    if (typeof _solicitarUpgrade === 'function') {
+      _solicitarUpgrade('relatorio', isAssinante);
+    }
+    return;
+  }
+
+  const cod = _municipioAtivo?.cod_municipio || window._radarUser?.municipio_cod || dadosMunicipioAtual?.cod_municipio;
+  const nome = _municipioAtivo?.nome_municipio || window._radarUser?.nome_municipio || dadosMunicipioAtual?.nome;
+  const uf = _municipioAtivo?.cod_uf || window._radarUser?.cod_uf || dadosMunicipioAtual?.uf;
+
+  if (!cod) {
+    alert('Município não identificado. Selecione um município para gerar o relatório.');
+    return;
+  }
+
+  // Compatibilidade: garante que o elemento com dataset exista
+  let btnFantasma = document.getElementById('btn-relatorio-conformidade');
+  if (!btnFantasma) {
+    btnFantasma = document.createElement('button');
+    btnFantasma.id = 'btn-relatorio-conformidade';
+    btnFantasma.style.display = 'none';
+    document.body.appendChild(btnFantasma);
+  }
+  btnFantasma.dataset.cod = String(cod);
+  btnFantasma.dataset.nome = String(nome || '');
+  btnFantasma.dataset.uf = String(uf || '');
+
+  gerarRelatorioConformidade();
+};
 // ─── Expõe para inline handlers ──────────────────────────────────────────────
 window.trocarModo = trocarModo;
 window.toggleFaq = toggleFaq;
@@ -2657,41 +3084,11 @@ if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', carregarTema);
 }
 // ══════════════════════════════════════════════════════════════════════════
-// DRAWER DE NAVEGAÇÃO DE EDIÇÕES
+// CONTEXTO DO APP E NAVEGAÇÃO ENTRE EDIÇÕES
 // ══════════════════════════════════════════════════════════════════════════
 
-// ─── Estado do drawer ────────────────────────────────────────────────────────
-const _drawer = {
-  aberto: false,
-  nivel: 1,          // 1 = tipos, 2 = edições do tipo
-  tipoAtivo: null,       // { id, nome, icone }
-  edicaoAtual: null,       // id da edição sendo lida
-  tipoAtual: null,       // tipo da edição sendo lida
-  edicoesCache: {},         // { [tipoId]: [array de edições] } — memória de sessão
-  contadores: [],         // refs dos setInterval dos contadores regressivos
-  filtroLidas: 'todas',
-  termoBusca: '',
-};
-
-async function _getTipos() {
-  const snap = await db.collection('tipo_newsletters')
-    .where('is_newsletter', '==', true)
-    .get();
-
-  return snap.docs.map(d => ({
-    id: d.id,
-    nome: d.data().nome || d.id,
-    icone: d.data().icone || '📰',
-  }));
-}
-
-// ─── Verificar acesso do assinante a um tipo ─────────────────────────────────
-function _assinanteTemAcesso(tipoId) {
-  const ctx = _getCtx();
-  if (!ctx || ctx.segmento !== 'assinante') return false;
-  // Normaliza para String para evitar mismatch number vs string do Firestore
-  return (_drawer.tiposInclusos || []).map(String).includes(String(tipoId));
-}
+// ─── Edição que está sendo lida (usada por navegarParaEdicao) ────────────────
+let _edicaoAtualId = null;
 
 // ─── Contexto de identidade ──────────────────────────────────────────────────
 function _getCtx() {
@@ -2702,9 +3099,37 @@ function _getCtx() {
   } catch (e) { return null; }
 }
 
+// ─── Parecer Fundeb: abre o wizard (mesmo padrão de gate do Calendário) ───────
+
+function _abrirParecerFundeb() {
+  const features = window._radarUser?.features || {};
+  const isAssinante = window._radarUser?.segmento === 'assinante';
+  const temAcesso = isAssinante && !!features.parecer_fundeb;
+
+  if (!temAcesso) {
+    _solicitarUpgrade('parecer_fundeb', isAssinante);
+    return;
+  }
+
+  const cod = _municipioAtivo?.cod_municipio || window._radarUser?.cod_municipio;
+  const nome = _municipioAtivo?.nome_municipio || window._radarUser?.nome_municipio;
+  const uf = _municipioAtivo?.cod_uf || window._radarUser?.cod_uf;
+  window._abrirParecerFundebWizard?.(cod, nome, uf);
+}
+
 // ─── Calendário: painel de tela cheia ─────────────────────────────────────────
 
 function _abrirCalendario() {
+  // Verificação de acesso — mesmo padrão de temRelatorio / temChat
+  const features = window._radarUser?.features || {};
+  const temAcesso = !!features.calendario          // assinante com feature ativa
+    || (window._leadAcessoProTemp === true); // lead com acesso pro temp
+  if (!temAcesso) {
+    _solicitarUpgrade('calendario', window._radarUser?.segmento === 'assinante');
+    return;
+  }
+
+  // Monta ou reexibe o painel
   const PAINEL_ID = 'rs-cal-fullscreen';
   let painel = document.getElementById(PAINEL_ID);
 
@@ -2750,38 +3175,18 @@ function _abrirCalendario() {
     painel.style.display = 'flex';
   }
 
+  // Renderiza — sem passar acesso: calendario.js não faz mais controle de acesso
   const container = document.getElementById('rs-cal-container');
-  if (!container) return;
-
-  // ── Diagnóstico ──────────────────────────────────────────────────────────────
-  if (typeof window.renderizarCalendario !== 'function') {
-    console.error('[Calendário] window.renderizarCalendario não está disponível.',
-      'Verifique se calendario.js está carregado na página.');
-    container.innerHTML = `
-      <div style="padding:40px 20px;text-align:center;color:#94a3b8">
-        <div style="font-size:32px;margin-bottom:12px">⚠️</div>
-        <div style="font-size:14px;font-weight:600;color:#f1f5f9;margin-bottom:6px">
-          Módulo do calendário não carregado
-        </div>
-        <div style="font-size:12px;color:#64748b">
-          Verifique se calendario.js está incluído na página.<br>
-          Consulte o console para detalhes.
-        </div>
-      </div>`;
-    return;
+  if (container && typeof window.renderizarCalendario === 'function') {
+    // Passa o município ativo (do seletor) ou o do usuário logado como fallback
+    window.renderizarCalendario(container, {
+      codMunicipio: _municipioAtivo?.cod_municipio || window._radarUser?.municipio_cod
+    });
   }
-
-  // ── Monta acesso e edicao ────────────────────────────────────────────────────
-  // window._radarUser.features vem do Firestore — precisa ter { calendario: true }
-  // para o usuário ter acesso. Sem isso, renderizarCalendario exibe o upgrade prompt.
-  const acesso = window._radarUser || {};
-  const edicao = {};
-
-  window.renderizarCalendario(container, { acesso, edicao });
 }
 
-// ─── Inicializar drawer ──────────────────────────────────────────────────────
-async function iniciarDrawer(newsletter) {
+// ─── Inicializar contexto do app ─────────────────────────────────────────────
+async function iniciarContextoApp(newsletter) {
   // Salvar contexto de identidade no sessionStorage (proteção contra reload)
   if (window._radarUser) {
     try {
@@ -2797,59 +3202,12 @@ async function iniciarDrawer(newsletter) {
   }
 
   // Guardar referência da edição atual
-  _drawer.edicaoAtual = newsletter.id;
-  _drawer.tipoAtual = newsletter.Tipo || newsletter.tipo || null;
-
-  // Carregar tipos_selecionados da assinatura do usuário
-  // (fonte de verdade: o que o assinante efetivamente contratou)
-  const ctx = _getCtx();
-  if (ctx && ctx.segmento === 'assinante' && ctx.uid) {
-    try {
-      let tiposCarregados = false;
-
-      // 1ª tentativa: assinaturaId direto (mais rápido)
-      if (ctx.assinaturaId) {
-        const assSnap = await db.collection('usuarios')
-          .doc(ctx.uid)
-          .collection('assinaturas')
-          .doc(ctx.assinaturaId)
-          .get();
-        if (assSnap.exists) {
-          const d = assSnap.data();
-          _drawer.tiposInclusos = Array.isArray(d.tipos_selecionados)
-            ? d.tipos_selecionados.map(String)
-            : [];
-          tiposCarregados = true;
-        }
-      }
-
-      // 2ª tentativa: busca a assinatura ativa (fallback)
-      if (!tiposCarregados) {
-        const assSnap = await db.collection('usuarios')
-          .doc(ctx.uid)
-          .collection('assinaturas')
-          .where('status', 'in', ['ativa', 'aprovada'])
-          .limit(1)
-          .get();
-        if (!assSnap.empty) {
-          const d = assSnap.docs[0].data();
-          _drawer.tiposInclusos = Array.isArray(d.tipos_selecionados)
-            ? d.tipos_selecionados.map(String)
-            : [];
-        } else {
-          _drawer.tiposInclusos = [];
-        }
-      }
-    } catch (e) {
-      console.warn('[drawer] Falha ao carregar tipos da assinatura:', e);
-      _drawer.tiposInclusos = [];
-    }
-  }
+  _edicaoAtualId = newsletter.id;
 
   // Registrar event listeners
-  window.addEventListener('rs:abrirEdicoes', abrirDrawer);
-
   window.addEventListener('rs:abrirCalendario', _abrirCalendario);
+
+  window.addEventListener('rs:abrirParecerFundeb', _abrirParecerFundeb);
 
   // 🔒 Guard de sessão no botão Sentinela (intercepta antes dos handlers do menu)
   document.getElementById('rs-alertas-btn')?.addEventListener('click', async function (e) {
@@ -2860,596 +3218,14 @@ async function iniciarDrawer(newsletter) {
     this.dataset.sessaoOk = '1';
     this.click(); // re-dispara com flag de aprovado
   }, true); // capture=true: intercepta antes do handler do menu
-  document.getElementById('rs-drawer-overlay')
-    ?.addEventListener('click', fecharDrawer);
-  document.getElementById('rs-drawer-fechar')
-    ?.addEventListener('click', fecharDrawer);
-  document.getElementById('rs-drawer-voltar')
-    ?.addEventListener('click', voltarParaTipos);
-
-  // Swipe para fechar (mobile)
-  _initSwipeFechar();
 }
-
-// ─── Swipe para fechar ───────────────────────────────────────────────────────
-function _initSwipeFechar() {
-  const panel = document.getElementById('rs-drawer-panel');
-  if (!panel) return;
-  let startX = 0;
-  panel.addEventListener('touchstart', e => { startX = e.touches[0].clientX; }, { passive: true });
-  panel.addEventListener('touchend', e => {
-    if (e.changedTouches[0].clientX - startX > 60) fecharDrawer();
-  }, { passive: true });
-}
-
-// ─── Abrir / fechar drawer ───────────────────────────────────────────────────
-async function abrirDrawer() {
-  // 🔒 Validação Crítica: Se a sessão caiu, não abre o drawer
-  if (!(await _checarSessaoCritica())) return;
-
-  const ctx = _getCtx();
-  const overlay = document.getElementById('rs-drawer-overlay');
-  const panel = document.getElementById('rs-drawer-panel');
-  if (!overlay || !panel) return;
-
-  // Edge case: sem identificação
-  if (!ctx) {
-    _renderDrawerSemContexto();
-    overlay.classList.add('rs-drawer-show');
-    panel.classList.add('rs-drawer-show');
-    _drawer.aberto = true;
-    document.body.style.overflow = 'hidden';
-    return;
-  }
-  overlay.classList.add('rs-drawer-show');
-  panel.classList.add('rs-drawer-show');
-  _drawer.aberto = true;
-  document.body.style.overflow = 'hidden';
-  _renderNivel1();
-}
-
-function fecharDrawer() {
-  document.getElementById('rs-drawer-overlay')?.classList.remove('rs-drawer-show');
-  document.getElementById('rs-drawer-panel')?.classList.remove('rs-drawer-show');
-  _drawer.aberto = false;
-  document.body.style.overflow = '';
-  _limparContadores();
-}
-
-// ─── Edge case sem contexto ──────────────────────────────────────────────────
-function _renderDrawerSemContexto() {
-  _setDrawerHeader('Edições', false);
-  document.getElementById('rs-drawer-body').innerHTML = `
-    <div style="padding:32px 20px;text-align:center;color:var(--rs-muted)">
-      <div style="font-size:40px;margin-bottom:16px">📬</div>
-      <p style="font-size:14px;line-height:1.7;margin-bottom:20px">
-        Para navegar pelas edições, acesse o link enviado para seu e-mail.
-      </p>
-      <p style="font-size:13px;line-height:1.6">
-        Quer conhecer todos os nossos produtos?<br>
-        <a href="https://radarsiope.com.br" target="_blank" rel="noopener"
-           style="color:var(--azul);font-weight:700">Visite radarsiope.com.br →</a>
-      </p>
-    </div>`;
-}
-
-// ─── Nível 1 — lista de tipos ────────────────────────────────────────────────
-async function _renderNivel1() {
-  _drawer.nivel = 1;
-  _setDrawerHeader('Edições por tipo', false);
-  const body = document.getElementById('rs-drawer-body');
-  body.innerHTML = `
-    <div style="padding:20px;text-align:center;color:var(--rs-muted);font-size:13px">
-      <div class="rs-spinner" style="margin:0 auto 12px;width:24px;height:24px;border-width:2px"></div>
-      Carregando tipos…
-    </div>`;
-
-  let tipos;
-  try {
-    tipos = await _getTipos();
-  } catch (e) {
-    body.innerHTML = `<div style="padding:24px;text-align:center;color:var(--rs-muted);font-size:13px">
-      Não foi possível carregar os tipos.</div>`;
-    return;
-  }
-
-  const ctx = _getCtx();
-  const isAssinante = ctx?.segmento === 'assinante';
-
-  const cards = tipos.map(tipo => {
-    const temAcesso = !isAssinante || _assinanteTemAcesso(tipo.id);
-    const isTipoAtual = tipo.id === _drawer.tipoAtual;
-    return `
-      <button class="rs-drawer-tipo-card ${isTipoAtual ? 'rs-drawer-tipo-atual' : ''}"
-              onclick="abrirTipo('${_esc(tipo.id)}','${_esc(tipo.nome)}','${_esc(tipo.icone)}')"
-              type="button">
-        <span class="rs-drawer-tipo-icone">${tipo.icone}</span>
-        <span class="rs-drawer-tipo-nome">${_esc(tipo.nome)}</span>
-        ${isTipoAtual ? '<span class="rs-drawer-tipo-badge">lendo agora</span>' : ''}
-        ${!temAcesso ? '<span class="rs-drawer-lock" title="Não incluso no plano">🔒</span>' : '<span class="rs-drawer-chevron">›</span>'}
-      </button>`;
-  }).join('');
-
-  body.innerHTML = `<div class="rs-drawer-tipos-lista">${cards}</div>`;
-}
-
-// ─── Nível 2 — lista de edições do tipo ─────────────────────────────────────
-async function abrirTipo(tipoId, tipoNome, tipoIcone) {
-  _drawer.nivel = 2;
-  _drawer.tipoAtivo = { id: tipoId, nome: tipoNome, icone: tipoIcone };
-  _setDrawerHeader(`${tipoIcone} ${tipoNome}`, true);
-  _limparContadores();
-
-  const body = document.getElementById('rs-drawer-body');
-  body.innerHTML = `
-    <div style="padding:20px;text-align:center;color:var(--rs-muted);font-size:13px">
-      <div class="rs-spinner" style="margin:0 auto 12px;width:24px;height:24px;border-width:2px"></div>
-      Carregando edições…
-    </div>`;
-
-  const ctx = _getCtx();
-  const isAssinante = ctx?.segmento === 'assinante';
-  const temAcesso = !isAssinante || _assinanteTemAcesso(tipoId);
-
-  // Cabeçalho de up-sell para assinante sem acesso ao tipo
-  const upSellBanner = (!isAssinante || temAcesso) ? '' : `
-    <div class="rs-drawer-upsell">
-      🔒 Este tipo não está no seu plano atual.<br>
-      <a href="/contato.html" style="color:var(--azul);font-weight:700">
-        Entre em contato para fazer upgrade →
-      </a>
-    </div>`;
-
-  // Buscar edições (cache de memória por sessão)
-  let edicoes = _drawer.edicoesCache[tipoId];
-  if (!edicoes) {
-    try {
-      const snap = await db.collection('newsletters')
-        .where('tipo', '==', tipoId)
-        .where('enviada', '==', true)
-        .orderBy('data_publicacao', 'desc')
-        .limit(8)
-        .get();
-      edicoes = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      _drawer.edicoesCache[tipoId] = edicoes;
-    } catch (e) {
-      body.innerHTML = `${upSellBanner}
-        <div style="padding:24px;text-align:center;color:var(--rs-muted);font-size:13px">
-          Não foi possível carregar as edições.</div>`;
-      return;
-    }
-  }
-
-  // Para leads: buscar envios recebidos para cruzar com as edições
-  let enviosLead = {};
-  if (!isAssinante && ctx?.uid) {
-    try {
-      const { data } = await window.supabase
-        .from('leads_envios')
-        .select('newsletter_id, expira_em, acessos_totais')
-        .eq('lead_id', ctx.uid)
-        .in('newsletter_id', edicoes.map(e => e.id));
-      if (data) {
-        data.forEach(row => { enviosLead[row.newsletter_id] = row; });
-      }
-    } catch (e) { /* não fatal — trata como não recebido */ }
-  }
-
-  // Para leads: exibir apenas edições que foram enviadas a ele E ainda com expira_em vigente
-  const _uid = ctx?.uid;
-  let edicoesVisiveis;
-
-  if (isAssinante) {
-    const filtro = _drawer.filtroLidas || 'todas';
-    edicoesVisiveis = edicoes.filter(ed => {
-      const lida = _edicaoLida(_uid, ed.id);
-      if (filtro === 'lidas') return lida;
-      if (filtro === 'nao_lidas') return !lida;
-      return true; // 'todas'
-    });
-  } else {
-    edicoesVisiveis = edicoes.filter(ed => {
-      const envio = enviosLead[ed.id];
-      if (!envio) return false;
-      if (envio.expira_em && new Date(envio.expira_em) <= new Date()) return false;
-      return true;
-    });
-  }
-
-  if (isAssinante) {
-    // Favoritos sobem para o topo, ordenados por data de favoritamento (mais recente primeiro)
-    const _favAtual = _getFavs(_uid);
-    edicoesVisiveis.sort((a, b) => {
-      const fa = _favAtual[a.id], fb = _favAtual[b.id];
-      if (fa && !fb) return -1;
-      if (!fa && fb) return 1;
-      if (fa && fb) return (fb.ts || 0) - (fa.ts || 0);
-      return 0;
-    });
-    // Filtrar por termo de busca
-    const _termo = (_drawer.termoBusca || '').trim().toLowerCase();
-    if (_termo) {
-      edicoesVisiveis = edicoesVisiveis.filter(ed => {
-        const t = (ed.titulo || '').toLowerCase();
-        const n = String(ed.numero || ed.edicao || '');
-        return t.includes(_termo) || n.includes(_termo);
-      });
-    }
-  }
-
-  // Renderizar cards
-  const listaHTML = edicoesVisiveis.map(ed => {
-    const isAtual = ed.id === _drawer.edicaoAtual;
-    if (isAssinante) {
-      return _cardEdicaoAssinante(ed, isAtual, temAcesso, _uid);
-    } else {
-      return _cardEdicaoLead(ed, isAtual, enviosLead[ed.id] || null);
-    }
-  }).join('');
-
-  // Mensagem de lista vazia para leads sem edições vigentes
-  const listaOuVazio = (!isAssinante && edicoesVisiveis.length === 0)
-    ? `<div style="padding:32px 20px;text-align:center;color:var(--rs-muted)">
-        <div style="font-size:36px;margin-bottom:12px">📭</div>
-        <p style="font-size:14px;line-height:1.7">Você ainda não possui edições disponíveis.</p>
-      </div>`
-    : `<div class="rs-drawer-edicoes-lista">${listaHTML}</div>`;
-
-  // Rodapé condicional por segmento
-  const rodape = isAssinante
-    ? `<div class="rs-drawer-rodape" style="color:var(--rs-muted);font-size:12px">
-        Para edições mais antigas, acesse <strong style="color:var(--azul)">"Minha Área"</strong> no menu.
-      </div>`
-    : `<div class="rs-drawer-rodape">
-        <a href="/assinatura.html" style="color:var(--azul);font-size:12px;font-weight:600">
-          📬 Assine para receber todas as edições →
-        </a>
-      </div>`;
-
-  const filtroTabs = isAssinante ? _htmlCabecalhoAssinante(_drawer.filtroLidas || 'todas') : '';
-  body.innerHTML = `${upSellBanner}${filtroTabs}${listaOuVazio}${rodape}`;
-
-  // Iniciar contadores regressivos para leads
-  if (!isAssinante) {
-    edicoesVisiveis.forEach(ed => {
-      const envio = enviosLead[ed.id];
-      if (envio?.expira_em) {
-        iniciarContador(envio.expira_em, `rs-contador-${ed.id}`);
-      }
-    });
-  }
-}
-
-// ─── Card de edição — assinante ──────────────────────────────────────────────
-function _cardEdicaoAssinante(ed, isAtual, temAcesso, uid) {
-  const num = ed.numero || ed.edicao || '';
-  const titulo = _esc(ed.titulo || `Edição ${num}`);
-  const data = _fmtData(ed.data_publicacao);
-  const classeAtual = isAtual ? 'rs-drawer-ed-atual' : '';
-  const bloqueado = !temAcesso;
-  const lida = _edicaoLida(uid, ed.id);
-  const fav = _edicaoFavoritada(uid, ed.id);
-
-  // 🔒 HTML do botão de favorito (consolidado e sem quebras de string)
-  const favHtml = `<button 
-    data-fav-nid="${_esc(ed.id)}" 
-    onclick="event.stopPropagation();toggleFavorito('${_esc(uid || '')}','${_esc(ed.id)}')" 
-    type="button" 
-    title="${fav ? 'Remover dos favoritos' : 'Favoritar edição'}" 
-    style="border:none;background:none;padding:4px 3px;cursor:pointer;font-size:17px;line-height:1;flex-shrink:0;transition:color .2s;color:${fav ? 'var(--amarelo,#F0A500)' : 'var(--rs-muted,#cbd5e1)'};">
-    ${fav ? '★' : '☆'}
-  </button>`;
-
-  // Indicador visual: ponto azul = não lida, anel vazio = lida
-  const dotStyle = `display:inline-block;width:8px;height:8px;border-radius:50%;background:${lida ? 'transparent' : 'var(--azul,#0A3D62)'};border:1.5px solid var(--azul,#0A3D62);flex-shrink:0;margin-top:3px;cursor:pointer;transition:background .2s;`;
-  const dotHtml = `<span data-lida-nid="${_esc(ed.id)}" style="${dotStyle}" title="${lida ? 'Marcar como não lida' : 'Marcar como lida'}" onclick="event.stopPropagation();toggleLida('${_esc(uid || '')}','${_esc(ed.id)}')"></span>`;
-
-  if (bloqueado) {
-    return `<div class="rs-drawer-ed-card rs-drawer-ed-bloqueado">
-      <div class="rs-drawer-ed-info">
-        <div class="rs-drawer-ed-titulo">${titulo}</div>
-        <div class="rs-drawer-ed-data">${data}${num ? ` · Ed. ${num}` : ''}</div>
-      </div>
-      <span class="rs-drawer-ed-lock">🔒</span>
-    </div>`;
-  }
-
-  // 🔑 Retorno consolidado: garante injeção segura de ${favHtml}
-  return `<div class="rs-drawer-ed-card-wrap" style="display:flex;align-items:center;gap:4px;padding:2px 4px;overflow:visible;">
-    ${dotHtml}
-    <button class="rs-drawer-ed-card ${classeAtual}" style="flex:1;margin:0;min-width:0;" onclick="navegarParaEdicao('${_esc(ed.id)}')" type="button">
-      <div class="rs-drawer-ed-info">
-        <div class="rs-drawer-ed-titulo">${titulo}</div>
-        <div class="rs-drawer-ed-data">${data}${num ? ` · Ed. ${num}` : ''}</div>
-      </div>
-      ${isAtual ? '<span class="rs-drawer-ed-badge-atual">👁 lendo agora</span>' : '<span class="rs-drawer-chevron">›</span>'}
-    </button>
-    ${favHtml}
-  </div>`;
-}
-
-// ─── FILTRO no drawer de edições ────────────────────────────────────────────
-// Adicionar tabs "Todas | Não lidas | Lidas" no topo do corpo do drawer
-// quando o usuário for assinante. Inserir este HTML no início de body.innerHTML
-// em abrirTipo(), logo após o upSellBanner e antes da listaOuVazio.
-// O estado do filtro ativo fica em _drawer.filtroLidas.
-
-// Adicionar ao objeto _drawer (onde está definido no código original):
-//   filtroLidas: 'todas',   // 'todas' | 'nao_lidas' | 'lidas'
-
-// HTML dos tabs (inserir em abrirTipo antes de renderizar os cards):
-function _htmlFiltroLidas(filtroAtivo) {
-  const tabs = [
-    { key: 'todas', label: 'Todas' },
-    { key: 'nao_lidas', label: 'Não lidas' },
-    { key: 'lidas', label: 'Lidas' },
-  ];
-  const tabsHtml = tabs.map(t => `
-    <button onclick="_setFiltroLidas('${t.key}')"
-            style="
-              flex:1; padding:6px 0; font-size:11px; font-weight:${t.key === filtroAtivo ? '700' : '500'};
-              border:none; cursor:pointer; border-radius:6px;
-              background:${t.key === filtroAtivo ? 'var(--azul,#0A3D62)' : 'transparent'};
-              color:${t.key === filtroAtivo ? '#fff' : 'var(--rs-muted,#64748b)'};
-              transition:all .15s;
-            "
-            type="button">${t.label}</button>
-  `).join('');
-
-  return `
-    <div style="display:flex;gap:4px;padding:8px 12px 4px;background:var(--rs-card);
-                position:sticky;top:0;z-index:1;border-bottom:1px solid var(--rs-borda,#e2e8f0)">
-      ${tabsHtml}
-    </div>`;
-}
-
-function _setFiltroLidas(filtro) {
-  _drawer.filtroLidas = filtro;
-  // Re-renderiza o nível 2 com o novo filtro
-  if (_drawer.tipoAtivo) {
-    abrirTipo(_drawer.tipoAtivo.id, _drawer.tipoAtivo.nome, _drawer.tipoAtivo.icone);
-  }
-}
-window._setFiltroLidas = _setFiltroLidas;
-
-// ─── FAVORITOS ───────────────────────────────────────────────────────────────
-function _getFavKey(uid) { return `rs_favs_${uid || 'anon'}`; }
-
-function _getFavs(uid) {
-  try { return JSON.parse(localStorage.getItem(_getFavKey(uid)) || '{}'); }
-  catch { return {}; }
-}
-
-function _salvarFavs(uid, favs) {
-  try { localStorage.setItem(_getFavKey(uid), JSON.stringify(favs)); }
-  catch { /* ignora se localStorage bloqueado */ }
-}
-
-function _edicaoFavoritada(uid, nid) {
-  return !!_getFavs(uid)[nid];
-}
-
-function toggleFavorito(uid, nid) {
-  const favs = _getFavs(uid);
-  if (favs[nid]) {
-    delete favs[nid];
-  } else {
-    favs[nid] = { ts: Date.now() };
-  }
-  _salvarFavs(uid, favs);
-  // Re-renderiza o drawer para refletir nova ordenação
-  if (_drawer?.aberto && _drawer.nivel === 2 && _drawer.tipoAtivo) {
-    abrirTipo(_drawer.tipoAtivo.id, _drawer.tipoAtivo.nome, _drawer.tipoAtivo.icone);
-  }
-}
-window.toggleFavorito = toggleFavorito;
 
 // ─── CABEÇALHO COMBINADO (busca + filtro lidas) ──────────────────────────────
-// Substitui _htmlFiltroLidas no nível 2 para assinantes.
 // Sticky único evita sobreposição entre dois elementos posicionados.
-
-function _htmlCabecalhoAssinante(filtroAtivo) {
-  const val = _esc(_drawer.termoBusca || '');
-  const tabs = [
-    { key: 'todas', label: 'Todas' },
-    { key: 'nao_lidas', label: 'Não lidas' },
-    { key: 'lidas', label: 'Lidas' },
-  ];
-  const tabsHtml = tabs.map(t => `
-    <button onclick="_setFiltroLidas('${t.key}')"
-            style="flex:1;padding:5px 0;font-size:11px;
-                   font-weight:${t.key === filtroAtivo ? '700' : '500'};
-                   border:none;cursor:pointer;border-radius:6px;
-                   background:${t.key === filtroAtivo ? 'var(--azul,#0A3D62)' : 'transparent'};
-                   color:${t.key === filtroAtivo ? '#fff' : 'var(--rs-muted,#64748b)'};
-                   transition:all .15s"
-            type="button">${t.label}</button>
-  `).join('');
-
-  return `
-    <div style="position:sticky;top:0;z-index:2;background:var(--rs-card);
-                border-bottom:1px solid var(--rs-borda,#e2e8f0);padding:8px 12px">
-      <!-- Campo de busca -->
-      <div style="display:flex;align-items:center;gap:6px;
-                  background:var(--rs-bg,#f8fafc);border:1px solid var(--rs-borda,#e2e8f0);
-                  border-radius:8px;padding:5px 10px;margin-bottom:8px">
-        <span style="color:var(--rs-muted,#94a3b8);font-size:13px;flex-shrink:0">🔍</span>
-        <input id="rs-busca-edicao" type="text"
-               placeholder="Buscar por título…"
-               value="${val}"
-               style="flex:1;border:none;background:transparent;font-size:13px;
-                      color:var(--rs-texto,#0f172a);outline:none;min-width:0"
-               oninput="_setBusca(this.value)"
-               autocomplete="off" autocorrect="off" spellcheck="false"/>
-        ${val ? `<button onclick="_setBusca('')" type="button"
-                   aria-label="Limpar busca"
-                   style="border:none;background:none;padding:0;cursor:pointer;
-                          font-size:14px;line-height:1;color:var(--rs-muted,#94a3b8)">✕</button>` : ''}
-      </div>
-      <!-- Tabs lidas / não lidas -->
-      <div style="display:flex;gap:4px">${tabsHtml}</div>
-    </div>`;
-}
-
-// ─── BUSCA: atualizar estado e re-renderizar ─────────────────────────────────
-function _setBusca(termo) {
-  _drawer.termoBusca = termo;
-  if (_drawer.tipoAtivo) {
-    abrirTipo(_drawer.tipoAtivo.id, _drawer.tipoAtivo.nome, _drawer.tipoAtivo.icone);
-    // Restaura foco + posição do cursor no input após re-renderização
-    requestAnimationFrame(() => {
-      const inp = document.getElementById('rs-busca-edicao');
-      if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
-    });
-  }
-}
-window._setBusca = _setBusca;
-
-// ─── Card de edição — lead ───────────────────────────────────────────────────
-function _cardEdicaoLead(ed, isAtual, envio) {
-  const num = ed.numero || ed.edicao || '';
-  const titulo = _esc(ed.titulo || `Edição ${num}`);
-  const data = _fmtData(ed.data_publicacao);
-
-  // Sem envio = edição nunca recebida
-  if (!envio) {
-    return `
-      <div class="rs-drawer-ed-card rs-drawer-ed-naorecebida">
-        <div class="rs-drawer-ed-info">
-          <div class="rs-drawer-ed-titulo">${titulo}</div>
-          <div class="rs-drawer-ed-data">${data}${num ? ` · Ed. ${num}` : ''}</div>
-          <div class="rs-drawer-ed-cta-text">Assine para receber esta e todas as próximas edições</div>
-        </div>
-        <span class="rs-drawer-ed-lock">🔒</span>
-      </div>`;
-  }
-
-  const expira = envio.expira_em ? new Date(envio.expira_em) : null;
-  const agora = new Date();
-  const expirou = expira && agora > expira;
-  const expira2h = expira && !expirou && (expira - agora) < 2 * 60 * 60 * 1000;
-
-  // Acesso expirado
-  if (expirou) {
-    const horas = ed.acesso_pro_horas || 24;
-    return `
-      <div class="rs-drawer-ed-card rs-drawer-ed-expirada"
-           onclick="_mostrarExpirado('${_esc(ed.id)}','${titulo}',${horas})">
-        <div class="rs-drawer-ed-info">
-          <div class="rs-drawer-ed-titulo">${titulo}</div>
-          <div class="rs-drawer-ed-data">${data}${num ? ` · Ed. ${num}` : ''}</div>
-          <div class="rs-drawer-ed-status rs-drawer-ed-status-exp">⏰ Acesso expirado</div>
-        </div>
-        <span class="rs-drawer-chevron" style="opacity:.4">›</span>
-      </div>`;
-  }
-
-  // Acesso ativo (normal ou expirando)
-  const classeExpirando = expira2h ? 'rs-drawer-ed-expirando' : '';
-  const badgeExpirando = expira2h
-    ? '<div class="rs-drawer-ed-status rs-drawer-ed-status-warn">⚠️ Expira em breve</div>'
-    : '';
-  const contadorHTML = expira
-    ? `<div class="rs-drawer-ed-contador" id="rs-contador-${_esc(ed.id)}">—</div>`
-    : '';
-
-  return `
-    <button class="rs-drawer-ed-card rs-drawer-ed-ativa ${classeExpirando} ${isAtual ? 'rs-drawer-ed-atual' : ''}"
-            onclick="navegarParaEdicao('${_esc(ed.id)}')"
-            type="button">
-      <div class="rs-drawer-ed-info">
-        <div class="rs-drawer-ed-titulo">${titulo}</div>
-        <div class="rs-drawer-ed-data">${data}${num ? ` · Ed. ${num}` : ''}</div>
-        ${badgeExpirando}
-        ${contadorHTML}
-      </div>
-      ${isAtual
-      ? '<span class="rs-drawer-ed-badge-atual">👁 lendo agora</span>'
-      : '<span class="rs-drawer-chevron">›</span>'}
-    </button>`;
-}
-
-// ─── Modal de edição expirada ────────────────────────────────────────────────
-function _mostrarExpirado(edicaoId, titulo, horas) {
-  const modal = document.getElementById('rs-drawer-modal-expirado');
-  if (!modal) return;
-  document.getElementById('rs-modal-exp-titulo').textContent = titulo;
-  document.getElementById('rs-modal-exp-horas').textContent = horas;
-  modal.classList.add('rs-drawer-show');
-}
-
-// ─── Voltar para nível 1 ─────────────────────────────────────────────────────
-function voltarParaTipos() {
-  _limparContadores();
-  _drawer.termoBusca = '';
-  _renderNivel1();
-}
-
-// ─── Utilitários de drawer ───────────────────────────────────────────────────
-function _setDrawerHeader(titulo, mostrarVoltar) {
-  const el = document.getElementById('rs-drawer-titulo');
-  const btnVoltar = document.getElementById('rs-drawer-voltar');
-  if (el) el.textContent = titulo;
-  if (btnVoltar) btnVoltar.style.display = mostrarVoltar ? 'flex' : 'none';
-}
-
-function _limparContadores() {
-  _drawer.contadores.forEach(id => clearInterval(id));
-  _drawer.contadores = [];
-}
-
-// ─── Contador regressivo ─────────────────────────────────────────────────────
-function iniciarContador(expiraEm, elementId) {
-  const expira = new Date(expiraEm);
-
-  function atualizar() {
-    const el = document.getElementById(elementId);
-    if (!el) { clearInterval(intervId); return; }
-
-    const diff = expira - Date.now();
-    if (diff <= 0) {
-      el.textContent = 'Acesso expirado';
-      el.style.color = 'var(--vermelho)';
-      clearInterval(intervId);
-      // Atualizar o card para estado expirado
-      const card = el.closest('.rs-drawer-ed-ativa');
-      if (card) {
-        card.classList.remove('rs-drawer-ed-ativa', 'rs-drawer-ed-expirando');
-        card.classList.add('rs-drawer-ed-expirada');
-      }
-      return;
-    }
-
-    const h = Math.floor(diff / 3600000);
-    const m = Math.floor((diff % 3600000) / 60000);
-    const s = Math.floor((diff % 60000) / 1000);
-
-    if (h > 0) {
-      el.textContent = `Acesso em ${h}h ${String(m).padStart(2, '0')}m`;
-      el.style.color = 'var(--verde)';
-    } else if (m >= 10) {
-      el.textContent = `Expira em ${m}:${String(s).padStart(2, '0')}`;
-      el.style.color = 'var(--amarelo)';
-    } else {
-      el.textContent = `⚠ Expira em ${m}:${String(s).padStart(2, '0')}`;
-      el.style.color = 'var(--vermelho)';
-      el.style.animation = 'rs-pulso .8s ease infinite';
-    }
-  }
-
-  atualizar();
-  const intervId = setInterval(atualizar, 1000);
-  _drawer.contadores.push(intervId);
-}
 
 // ─── Navegar para edição via drawer ─────────────────────────────────────────
 async function navegarParaEdicao(edicaoId) {
-  if (edicaoId === _drawer.edicaoAtual) {
-    fecharDrawer();
-    return;
-  }
-
-  fecharDrawer();
+  if (edicaoId === _edicaoAtualId) return;
 
   // 🔒 Validação Crítica: Garante que a sessão ainda é válida antes de carregar nova edição
   if (!(await _checarSessaoCritica())) return;
@@ -3463,6 +3239,14 @@ async function navegarParaEdicao(edicaoId) {
   mostrarLoading(true);
 
   try {
+    // Lead só abre a edição do próprio link (as regras negam as demais)
+    if (_getCtx()?.segmento === 'lead' && edicaoId !== window._leadNid) {
+      mostrarLoading(false);
+      if (appEl) appEl.style.opacity = '1';
+      _mostrarCTAConversao('nao_recebida');
+      return;
+    }
+
     // Buscar edição
     const snap = await db.collection('newsletters').doc(edicaoId).get();
     if (!snap.exists) { mostrarErro('Edição não encontrada.'); return; }
@@ -3471,29 +3255,6 @@ async function navegarParaEdicao(edicaoId) {
     const ctx = _getCtx();
     if (!ctx) { mostrarErro('Sessão expirada. Acesse pelo link do e-mail.'); return; }
 
-    // Verificar acesso para lead
-    if (ctx.segmento === 'lead') {
-      const { data: envio } = await window.supabase
-        .from('leads_envios')
-        .select('expira_em')
-        .eq('lead_id', ctx.uid)
-        .eq('newsletter_id', edicaoId)
-        .maybeSingle();
-
-      if (!envio) {
-        mostrarLoading(false);
-        if (appEl) appEl.style.opacity = '1';
-        _mostrarCTAConversao('nao_recebida');
-        return;
-      }
-      if (envio.expira_em && new Date() > new Date(envio.expira_em)) {
-        mostrarLoading(false);
-        if (appEl) appEl.style.opacity = '1';
-        _mostrarCTAConversao('expirada', newsletter.acesso_pro_horas || 24);
-        return;
-      }
-    }
-
     // Reconstruir dados do destinatário a partir do contexto
     const destinatario = {
       _uid: ctx.uid,
@@ -3501,6 +3262,7 @@ async function navegarParaEdicao(edicaoId) {
       nome: ctx.nome || '',
       plano_slug: ctx.plano_slug || '',
       features: ctx.features || {},
+      tiposInclusos: ctx.tiposInclusos || [],
       cod_uf: ctx.uf || '',
       cod_municipio: ctx.municipio_cod || '',
       nome_municipio: ctx.municipio_nome || '',
@@ -3526,9 +3288,10 @@ async function navegarParaEdicao(edicaoId) {
       plano: destinatario.plano_slug,
     };
 
-    // Atualizar edição atual no estado do drawer
-    _drawer.edicaoAtual = edicaoId;
-    _drawer.tipoAtual = newsletter.Tipo || newsletter.tipo || null;
+    window._newsletterAtual = newsletter;
+
+    // Atualizar a edição atual
+    _edicaoAtualId = edicaoId;
 
     // Limpar inline styles que possam ter sido aplicados pelo modo alerta
     // (el.style.display = 'none' tem prioridade sobre classes CSS como .visivel)
@@ -3544,13 +3307,27 @@ async function navegarParaEdicao(edicaoId) {
     trocarModo(modoPadrao);
     renderModoRapido(newsletter, acesso);
     await renderModoCompleto(newsletter, dados, segmento, acesso);
-    //await renderSecaoFeedbacks(newsletter);
     renderMunicipio(destinatario, acesso, newsletter);
     renderMidia(newsletter, acesso);
     renderFAQ(newsletter, acesso);
     await renderReactions(edicaoId, ctx.uid);
     renderCTA(acesso, newsletter);
     renderWatermark(destinatario, newsletter);
+
+    // ── Reinicializa o Quiz da edição atual ─────────────────────────────────
+    if (typeof window.QuizManager?.init === 'function') {
+      const userParaQuiz = {
+        uid: ctx.uid,
+        segmento: segmento,
+        plano_slug: destinatario.plano_slug || null,
+        features: destinatario.features || {}
+      };
+      if (newsletter?.quiz?.ativo) {
+        window.QuizManager.init(newsletter, userParaQuiz);
+      } else {
+        window.QuizManager.destruir();   // edição sem quiz → remove card antigo
+      }
+    }
 
     // ── Reseta chat ao trocar de edição ──────────────────────────────────────
     window._chatContext = {
@@ -3561,6 +3338,12 @@ async function navegarParaEdicao(edicaoId) {
     };
 
     window._chatMensagens = []; // Limpa histórico
+
+    // ── Recria o chat com os chips da nova edição ──────────────────────────
+    if (typeof iniciarChatFAB === 'function') {
+      const acessoAtual = detectarAcesso(destinatario, newsletter, segmento, envioDrawer);
+      iniciarChatFAB(newsletter, ctx.uid, acessoAtual);
+    }
 
     // Notificação de edição mais recente (apenas assinante)
     if (ctx.segmento === 'assinante') {
@@ -3623,6 +3406,7 @@ async function verificarEdicaoMaisRecente(newsletter) {
   try {
     const snap = await db.collection('newsletters')
       .where('tipo', '==', tipoId)
+      .where('enviada', '==', true)
       .orderBy('data_publicacao', 'desc')
       .limit(1)
       .get();
@@ -3645,14 +3429,7 @@ async function verificarEdicaoMaisRecente(newsletter) {
   } catch (e) { /* não fatal */ }
 }
 
-// ─── Expor globalmente ───────────────────────────────────────────────────────
-window.abrirDrawer = abrirDrawer;
-window.fecharDrawer = fecharDrawer;
-window.abrirTipo = abrirTipo;
-window.voltarParaTipos = voltarParaTipos;
 window.navegarParaEdicao = navegarParaEdicao;
-window._mostrarExpirado = _mostrarExpirado;
-
 // ══════════════════════════════════════════════════════════════════════════
 // FEEDBACK (integrado ao bloco de reações)
 // ══════════════════════════════════════════════════════════════════════════
@@ -3706,20 +3483,10 @@ async function enviarFeedback(nid) {
 
   if (btn) { btn.disabled = true; btn.textContent = 'Enviando…'; }
 
-  const ctx = _getCtx();
-
   try {
-    await db.collection('newsletters').doc(nid)
-      .collection('feedbacks').add({
-        texto,
-        segmento: ctx?.segmento || 'desconhecido',
-        plano: ctx?.plano_slug || ctx?.plano || null,
-        data: firebase.firestore.Timestamp.now(),
-        email: ctx?.email || null,
-        respondido: false,
-        usuario_id: ctx?._uid || ctx?.uid || null,
-        nome: ctx?.nome || null,
-      });
+    // Identidade (segmento, plano, e-mail, nome) é resolvida no servidor
+    const r = await _chamarApp('app-feedback', { newsletterId: nid, texto });
+    if (!r?.ok) throw new Error(r?.message || 'falha ao enviar feedback');
 
     // Marcar como enviado
     localStorage.setItem(`rs_fb_${nid}`, '1');
@@ -3737,182 +3504,141 @@ async function enviarFeedback(nid) {
 
 window.enviarFeedback = enviarFeedback;
 
-// ─── Avaliação por seção (👍 / 👎) ───────────────────────────────────────────
+// ═══════════════════════════════════════════════════════════════════════════
+// CONTEXTO DO CHAT — resolve a edição atual de forma robusta
+// ═══════════════════════════════════════════════════════════════════════════
+window._newsletterAtual = window._newsletterAtual || null;
 
-function _secaoFeedbackLocalKey(nid, secao) {
-  return `rs_secao_feedback_${nid}_${secao}`;
+function _rsHtmlParaTexto(html) {
+  const div = document.createElement('div');
+  div.innerHTML = String(html || '');
+  div.querySelectorAll('style,script').forEach(el => el.remove());
+  return (div.textContent || '').replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
 }
 
-function _getSecaoFeedbackLocal(nid, secao) {
-  return localStorage.getItem(_secaoFeedbackLocalKey(nid, secao));
+// Fallback: extrai texto dos blocos em memória (edições sem conteudo_semantico)
+function _rsExtrairTextoBlocos(blocos, segmento) {
+  const isAssinante = segmento === 'assinante' || window._leadAcessoProTemp === true;
+  return (blocos || [])
+    .filter(b => b.destino !== 'email')
+    .filter(b => isAssinante || !b.acesso || b.acesso === 'todos' || b.acesso === 'leads')
+    .map(b => {
+      const txt = _rsHtmlParaTexto(b.html);
+      return b.titulo ? `[${b.titulo}]\n${txt}` : txt;
+    })
+    .filter(t => t.length > 20)
+    .join('\n\n')
+    .slice(0, 30000);
 }
 
-function _setSecaoFeedbackLocal(nid, secao, voto) {
-  const key = _secaoFeedbackLocalKey(nid, secao);
-  if (!voto) {
-    localStorage.removeItem(key);
-  } else {
-    localStorage.setItem(key, voto);
-  }
-}
+async function _rsMontarContextoChat(nid) {
+  const segmento = window._radarUser?.segmento || '';
+  const isAssinante = segmento === 'assinante' || window._leadAcessoProTemp === true;
 
-async function carregarSecaoFeedbacks(nid) {
-  window._secaoFeedbackCurrentNid = nid;
-  window._secaoFeedbackData = {};
+  // 1. Usa a newsletter em memória, se for a mesma edição do chat
+  let nl = window._newsletterAtual;
 
-  if (!nid) return {};
-  try {
-    const doc = await db.collection('newsletters').doc(nid).get();
-    if (!doc.exists) return {};
-    const data = doc.data().feedback_secoes || {};
-    window._secaoFeedbackData = data;
-    return data;
-  } catch (err) {
-    console.warn('[secao-feedback] erro ao carregar:', err);
-    return {};
-  }
-}
-
-function _formatarSecaoTipo(tipo) {
-  if (!tipo) return 'Conteúdo';
-  const labels = {
-    video: 'Vídeo',
-    audio: 'Áudio',
-    infografico: 'Infográfico',
-    dados: 'Dados',
-    resumo: 'Resumo',
-    conteudo: 'Conteúdo completo',
-    noticia: 'Notícia',
-    geral: 'Geral'
-  };
-  return labels[tipo] || tipo.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
-}
-
-async function votarSecao(nid, secao, voto) {
-  if (!nid || !secao || !['like', 'dislike'].includes(voto)) return;
-
-  const atual = _getSecaoFeedbackLocal(nid, secao);
-  const mesma = atual === voto;
-  const proxima = mesma ? null : voto;
-
-  // Ajuste local
-  _setSecaoFeedbackLocal(nid, secao, proxima);
-
-  const delta = { like: 0, dislike: 0 };
-  if (mesma) {
-    // remover voto
-    delta[atual] = -1;
-  } else {
-    if (atual) delta[atual] = -1;
-    delta[voto] = 1;
-  }
-
-  // Atualiza em memória para UI imediata
-  const cache = window._secaoFeedbackData || {};
-  cache[secao] = cache[secao] || { like: 0, dislike: 0 };
-  cache[secao].like = Math.max(0, (cache[secao].like || 0) + delta.like);
-  cache[secao].dislike = Math.max(0, (cache[secao].dislike || 0) + delta.dislike);
-  window._secaoFeedbackData = cache;
-
-  // Atualiza UI instantânea
-  const buttonLike = document.querySelector(`#secao-feedback-${secao} .btn-like`);
-  const buttonDislike = document.querySelector(`#secao-feedback-${secao} .btn-dislike`);
-
-  if (buttonLike) buttonLike.classList.toggle('ativo', proxima === 'like');
-  if (buttonDislike) buttonDislike.classList.toggle('ativo', proxima === 'dislike');
-
-  // Persistência Firestore (incremento atômico)
-  try {
-    const update = {};
-    if (delta.like !== 0) update[`feedback_secoes.${secao}.like`] = firebase.firestore.FieldValue.increment(delta.like);
-    if (delta.dislike !== 0) update[`feedback_secoes.${secao}.dislike`] = firebase.firestore.FieldValue.increment(delta.dislike);
-    if (Object.keys(update).length > 0) {
-      await db.collection('newsletters').doc(nid).set(update, { merge: true });
-    }
-  } catch (err) {
-    console.warn('[secao-feedback] erro ao gravar voto:', err);
-  }
-
-  // Re-renderiza o resumo geral
-  //await renderSecaoFeedbacks({ id: nid, blocos: (window._secaoFeedbackCurrentNewsletter?.blocos || []) });
-}
-
-async function renderSecaoFeedbacks(newsletter) {
-  let wrap = document.getElementById('secao-feedback-secoes');
-  let body = document.getElementById('secao-feedback-secoes-conteudo');
-
-  if (!wrap || !body) {
-    const app = document.getElementById('rs-app');
-    if (app) {
-      wrap = document.createElement('section');
-      wrap.id = 'secao-feedback-secoes';
-      wrap.className = 'rs-section';
-      wrap.style.display = 'none';
-      wrap.innerHTML = `
-        <div class="rs-section-header">
-          <span>🧾</span>
-          <h2>Avaliação por seção</h2>
-        </div>
-        <div class="rs-section-body" id="secao-feedback-secoes-conteudo">
-          <p style="color:#999; margin:0;">Aguardando carregamento de avaliações...</p>
-        </div>`;
-
-      const mediaSection = document.getElementById('secao-midia');
-      if (mediaSection && mediaSection.parentElement) {
-        mediaSection.parentElement.insertBefore(wrap, mediaSection);
-      } else {
-        app.appendChild(wrap);
+  // 2. Se não existir ou for de outra edição, busca (1 leitura, só quando precisa)
+  if (!nl || nl.id !== nid) {
+    try {
+      const snap = await db.collection('newsletters').doc(nid).get();
+      if (snap.exists) {
+        nl = { id: snap.id, ...snap.data() };
+        window._newsletterAtual = nl;
       }
-
-      body = document.getElementById('secao-feedback-secoes-conteudo');
+    } catch (e) {
+      console.warn('[chat] Falha ao buscar edição para contexto:', e);
     }
   }
+  if (!nl) return null;
 
-  if (!wrap || !body) return;
-  wrap.style.display = 'block';
+  // 3. Texto: usa o campo pronto do admin; se não tiver, extrai dos blocos
+  //    Leads sempre extraem filtrado (não vaza bloco de assinante)
+  let texto = isAssinante ? (nl.conteudo_semantico?.texto_completo || '') : '';
+  if (!texto) texto = _rsExtrairTextoBlocos(nl.blocos, segmento);
+  if (!texto) texto = _rsHtmlParaTexto(nl.conteudo_html_completo).slice(0, 30000);
 
-  const nid = typeof newsletter === 'string' ? newsletter : (newsletter?.id || window._secaoFeedbackCurrentNid);
-  const blocos = (newsletter?.blocos || []) || (window._secaoFeedbackCurrentNewsletter?.blocos || []);
+  const faq = (nl.faq || [])
+    .filter(f => f.pergunta)
+    .map(f => ({ pergunta: f.pergunta, resposta: f.resposta || '' }));
 
-  await carregarSecaoFeedbacks(nid);
+  return {
+    texto_edicao: texto,
+    faq: isAssinante ? faq : faq.slice(0, 1),
+    bullets: nl.resumo_bullets || [],
+    metadados: {
+      numero: nl.numero || nl.edicao || '',
+      titulo: nl.titulo || '',
+    },
+    _origem: nl.conteudo_semantico?.texto_completo ? 'semantico' : 'fallback_blocos',
+  };
+}
 
-  const dados = window._secaoFeedbackData || {};
-  const tipos = Array.from(new Set([
-    ...Object.keys(dados),
-    ...blocos.map(b => (b.tipo || 'conteudo'))
-  ]));
-
-  if (!tipos.length) {
-    body.innerHTML = '<p style="color:#999;margin:0;">Nenhuma seção disponível para avaliação.</p>';
-    return;
+// ═══════════════════════════════════════════════════════════════════════════
+// CHIPS DE PERGUNTAS SUGERIDAS
+// ═══════════════════════════════════════════════════════════════════════════
+function _rsGerarChipsSugestoes(newsletter, acesso) {
+  const chips = [];
+  
+  // 1. FAQ (perguntas já formuladas)
+  const faq = newsletter.faq || [];
+  if (faq.length > 0) {
+    const faqVisiveis = (acesso.isAssinante || acesso.acessoProTemp) 
+      ? faq 
+      : faq.slice(0, 1); // leads veem só 1
+    chips.push(...faqVisiveis.slice(0, 2).map(f => f.pergunta));
   }
+  
+  // 2. Bullets transformados em perguntas
+  const bullets = newsletter.resumo_bullets || [];
+  const bulletsVisiveis = (acesso.isAssinante || acesso.acessoProTemp)
+    ? bullets
+    : bullets.slice(0, 2);
+  
+  bulletsVisiveis.forEach(b => {
+    // Tenta transformar bullet em pergunta
+    // Ex: "FUNDEB: 70% para professores" → "Como funciona os 70% do FUNDEB?"
+    const match = b.match(/^(.+?):\s*(.+)$/);
+    if (match) {
+      const tema = match[1].trim();
+      const detalhe = match[2].trim();
+      // Gera pergunta natural
+      chips.push(`O que é ${tema.toLowerCase()}?`);
+    } else if (b.length < 60) {
+      // Bullet curto — usa como está
+      chips.push(`Fale mais sobre: ${b}`);
+    }
+  });
+  
+  // Limita a 4 chips no total
+  return [...new Set(chips)].slice(0, 4); // remove duplicatas
+}
 
-  body.innerHTML = tipos.map(tipo => {
-    const counts = dados[tipo] || { like: 0, dislike: 0 };
-    const usuario = _getSecaoFeedbackLocal(nid, tipo);
-    const total = (counts.like || 0) + (counts.dislike || 0);
-    const score = total > 0 ? `${Math.round((counts.like / total) * 100)}% 👍` : 'Sem votos';
-
-    return `
-      <div id="secao-feedback-${tipo}" style="margin-bottom:12px;padding:8px;border:1px solid #d4d4d4;border-radius:8px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-          <strong>${_formatarSecaoTipo(tipo)}</strong>
-          <small style="color:#666;font-size:12px;">${score}</small>
-        </div>
-        <div style="display:flex;gap:8px;align-items:center;">
-          <button class="rs-btn-secao-feedback btn-like" style="border:1px solid #0e7490;background:${usuario === 'like' ? '#0e7490' : 'transparent'};color:${usuario === 'like' ? '#fff' : '#0e7490'};padding:4px 8px;border-radius:6px;cursor:pointer;" onclick="votarSecao('${_esc(nid)}','${_esc(tipo)}','like')">👍 ${counts.like || 0}</button>
-          <button class="rs-btn-secao-feedback btn-dislike" style="border:1px solid #c026d3;background:${usuario === 'dislike' ? '#c026d3' : 'transparent'};color:${usuario === 'dislike' ? '#fff' : '#c026d3'};padding:4px 8px;border-radius:6px;cursor:pointer;" onclick="votarSecao('${_esc(nid)}','${_esc(tipo)}','dislike')">👎 ${counts.dislike || 0}</button>
-          <span style="color:#555;font-size:12px;">${total} voto${total === 1 ? '' : 's'}</span>
-        </div>
-      </div>`;
-  }).join('');
-
-  window._secaoFeedbackCurrentNewsletter = newsletter;
+// ═══════════════════════════════════════════════════════════════════════
+// CAMADA 0 — Busca local no FAQ (CUSTO ZERO, resposta instantânea)
+// ═══════════════════════════════════════════════════════════════════════
+function _rsBuscarNoFaqLocal(pergunta, faq) {
+  if (!faq?.length) return null;
+  const norm = s => String(s || '').toLowerCase()
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^\w\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  const palavras = norm(pergunta).split(' ')
+    .filter(p => p.length >= 4 && !['para','como','qual','esse','essa','isso','pelo','pela','sobre','mais','pode','seria','entre','fale','fundo','natureza'].includes(p));
+  if (!palavras.length) return null;
+  let melhor = null, melhorScore = 0;
+  for (const item of faq) {
+    const alvo = norm(item.pergunta);
+    const score = palavras.filter(p => alvo.includes(p)).length;
+    if (score >= Math.max(2, Math.ceil(palavras.length * 0.5)) && score > melhorScore) {
+      melhorScore = score; melhor = item;
+    }
+  }
+  return melhor;
 }
 
 // ─── Chat FAB — Pergunte ao Radar ────────────────────────────────────────────
 
-function iniciarChatFAB(newsletter, uid, acesso) {
+async function iniciarChatFAB(newsletter, uid, acesso) {
   // Limpa UI anterior
   document.getElementById('rs-chat-fab')?.remove();
   document.getElementById('rs-chat-sheet')?.remove();
@@ -3928,6 +3654,20 @@ function iniciarChatFAB(newsletter, uid, acesso) {
     titulo: newsletter.titulo || ''
   };
 
+  // ── 2.5. Busca contador de perguntas da edição ───────────────────────────
+  let _chatContador = { usado: 0, limite: acesso.limiteChat || 0 };
+  async function _buscarContadorChat() {
+    if (!uid || !newsletter.id || !_chatContador.limite) return;
+    try {
+      const doc = await db.collection('usuarios').doc(uid)
+        .collection('chat_contadores').doc(newsletter.id).get();
+      _chatContador.usado = doc.exists ? (doc.data().contador || 0) : 0;
+    } catch (e) {
+      console.warn('[chat] Falha ao buscar contador:', e);
+    }
+  }
+  await _buscarContadorChat();
+
   // ── 2. Histórico global (evita closure) ──
   // Se mudou de edição, zera. Mantém se reabrir a mesma.
   if (!window._chatMensagens || window._chatMensagens._nid !== newsletter.id) {
@@ -3939,46 +3679,403 @@ function iniciarChatFAB(newsletter, uid, acesso) {
   const sessionKey = `rs_chat_seen_${newsletter.id}`;
   const isNew = !sessionStorage.getItem(sessionKey);
 
-  // ── 3. Injeta estilos (com CSS do título corrigido) ──
+  // ── 3. Injeta estilos (com suporte a temas claros e escuros) ──
   if (!document.getElementById('rs-chat-styles')) {
     const style = document.createElement('style');
     style.id = 'rs-chat-styles';
     style.textContent = `
-      #rs-chat-fab { position:fixed; bottom:68px; right:16px; width:52px; height:52px; border-radius:50%; background:${temChat ? 'linear-gradient(135deg,#f97316,#ef4444)' : 'linear-gradient(135deg,#64748b,#475569)'}; border:none; cursor:pointer; display:flex; align-items:center; justify-content:center; z-index:900; box-shadow:0 4px 18px rgba(100,116,139,.35); transition:opacity .22s ease, transform .18s ease; animation:rsChatFabPop .4s cubic-bezier(.34,1.56,.64,1) .3s both; }
-      #rs-chat-fab:hover { transform:scale(1.08); } #rs-chat-fab:active { transform:scale(.93); } #rs-chat-fab.oculto { opacity:0; pointer-events:none; }
-      #rs-chat-fab .rs-chat-badge { position:absolute; top:2px; right:2px; width:15px; height:15px; border-radius:50%; background:#22c55e; border:2px solid var(--rs-bg,#f4f6f9); display:flex; align-items:center; justify-content:center; font-size:7px; color:#fff; font-weight:700; animation:rsChatBadgePop .35s cubic-bezier(.34,1.56,.64,1) .7s both; }
-      #rs-chat-fab .rs-chat-lock { position:absolute; bottom:-2px; right:-2px; font-size:13px; line-height:1; }
-      #rs-chat-backdrop { position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:910; animation:rsChatFadeIn .2s ease; }
-      #rs-chat-sheet { position:fixed; bottom:0; left:0; right:0; height:74vh; background:var(--rs-card,#fff); border-radius:20px 20px 0 0; z-index:10000; display:flex; flex-direction:column; box-shadow:0 -8px 40px rgba(0,0,0,.18); animation:rsChatSlideUp .35s cubic-bezier(.32,.72,0,1); }
-      .rs-chat-handle-wrap { display:flex; justify-content:center; padding:11px 0 3px; }
-      .rs-chat-handle { width:36px; height:4px; border-radius:2px; background:var(--rs-borda,#e2e8f0); }
-      .rs-chat-header { padding:9px 18px 11px; border-bottom:1px solid var(--rs-borda,#e2e8f0); display:flex; align-items:center; gap:11px; flex-shrink:0; }
-      .rs-chat-header-avatar { width:36px; height:36px; border-radius:50%; background:linear-gradient(135deg,#f97316,#ef4444); display:flex; align-items:center; justify-content:center; font-size:16px; flex-shrink:0; box-shadow:0 2px 10px rgba(249,115,22,.35); }
-      .rs-chat-header-titulo { font-size:13.5px; font-weight:700; color:var(--rs-texto,#0f172a); font-family:Georgia,serif; line-height:1.25; white-space:normal; overflow:visible; text-overflow:clip; max-width:85vw; }
-      .rs-chat-header-sub { font-size:10.5px; color:#22c55e; font-family:sans-serif; }
-      .rs-chat-header-close { margin-left:auto; background:none; border:none; color:var(--rs-muted,#94a3b8); font-size:17px; cursor:pointer; padding:4px 8px; border-radius:6px; line-height:1; transition:color .15s; }
-      .rs-chat-header-close:hover { color:var(--rs-texto,#0f172a); }
-      .rs-chat-messages { flex:1; overflow-y:auto; padding:14px 14px 8px; display:flex; flex-direction:column; gap:10px; scroll-behavior:smooth; }
-      .rs-chat-msg-row { display:flex; align-items:flex-end; gap:6px; } .rs-chat-msg-row.user { justify-content:flex-end; } .rs-chat-msg-row.assistant { justify-content:flex-start; }
-      .rs-chat-bubble { max-width:78%; padding:9px 13px; border-radius:16px; font-size:13px; line-height:1.55; word-break:break-word; white-space:pre-wrap; }
-      .rs-chat-bubble.user { background:var(--azul,#0A3D62); color:#fff; border-radius:16px 16px 4px 16px; }
-      .rs-chat-bubble.assistant { background:var(--rs-borda,#e2e8f0); color:var(--rs-texto,#0f172a); border-radius:16px 16px 16px 4px; }
-      .rs-chat-avatar-mini { width:26px; height:26px; border-radius:50%; background:linear-gradient(135deg,#f97316,#ef4444); display:flex; align-items:center; justify-content:center; font-size:11px; color:#fff; flex-shrink:0; }
-      .rs-chat-typing { display:flex; align-items:center; gap:3px; padding:10px 14px; background:var(--rs-borda,#e2e8f0); border-radius:16px 16px 16px 4px; }
-      .rs-chat-typing span { width:6px; height:6px; border-radius:50%; background:var(--rs-muted,#94a3b8); animation:rsChatTypingDot 1.2s ease-in-out infinite; } .rs-chat-typing span:nth-child(2) { animation-delay:.2s; } .rs-chat-typing span:nth-child(3) { animation-delay:.4s; }
-      .rs-chat-input-row {display: flex; align-items: flex-end; gap: 8px; padding: 10px 12px 12px; border-top: 1px solid var(--rs-borda, #e2e8f0); flex-shrink: 0; position: relative; z-index: 10001; background: var(--rs-card, #fff); }      
-      .rs-chat-input { flex:1; border:1px solid var(--rs-borda,#e2e8f0); border-radius:20px; padding:9px 14px; font-size:13px; color:var(--rs-texto,#0f172a); background:var(--rs-bg,#f4f6f9); resize:none; outline:none; line-height:1.45; transition:border-color .15s; font-family:inherit; max-height:120px; overflow-y:auto; }
-      .rs-chat-input:focus { border-color:var(--azul,#0A3D62); }
-      .rs-chat-send { width:36px; height:36px; border-radius:50%; background:var(--rs-borda,#e2e8f0); border:none; display:flex; align-items:center; justify-content:center; cursor:pointer; flex-shrink:0; transition:background .2s, transform .15s; }
-      .rs-chat-send.ativo { background:var(--azul,#0A3D62); } .rs-chat-send.ativo path, .rs-chat-send.ativo line, .rs-chat-send.ativo polygon { stroke:#fff; }
-      .rs-chat-send:active { transform:scale(.92); }
-      @keyframes rsChatFabPop { from { opacity:0; transform:scale(.6); } to { opacity:1; transform:scale(1); } }
-      @keyframes rsChatBadgePop { from { transform:scale(0); } to { transform:scale(1); } }
-      @keyframes rsChatSlideUp { from { transform:translateY(100%); } to { transform:translateY(0); } }
-      @keyframes rsChatFadeIn { from { opacity:0; } to { opacity:1; } }
-      @keyframes rsChatTypingDot { 0%, 60%, 100% { transform:translateY(0); opacity:.5; } 30% { transform:translateY(-4px); opacity:1; } }
-      @media(max-width:380px) { .rs-chat-header-titulo { font-size:12.5px; } }
-    `;
+      /* Variáveis de fallback para temas */
+      :root {
+        --rs-chat-texto: var(--rs-texto, #0f172a);
+        --rs-chat-texto-claro: var(--rs-texto-claro, #f1f5f9);
+        --rs-chat-bg: var(--rs-bg, #f4f6f9);
+        --rs-chat-bg-escuro: var(--rs-card, #1e293b);
+        --rs-chat-borda: var(--rs-borda, #e2e8f0);
+        --rs-chat-muted: var(--rs-muted, #64748b);
+      }
+      
+      /* Tema escuro: ajusta fallbacks automaticamente */
+      [data-theme="escuro"] :root,
+      [data-theme="suave"] :root,
+      [data-theme="aurora"] :root {
+        --rs-chat-texto: #f1f5f9;
+        --rs-chat-texto-claro: #f1f5f9;
+        --rs-chat-bg: #1e293b;
+        --rs-chat-bg-escuro: #0f1729;
+        --rs-chat-borda: #334155;
+        --rs-chat-muted: #94a3b8;
+      }
+      
+      #rs-chat-fab { 
+        position:fixed; 
+        bottom:68px; 
+        right:16px; 
+        width:52px; 
+        height:52px; 
+        border-radius:50%; 
+        background:${temChat ? 'linear-gradient(135deg,#f97316,#ef4444)' : 'linear-gradient(135deg,#64748b,#475569)'}; 
+        border:none; 
+        cursor:pointer; 
+        display:flex; 
+        align-items:center; 
+        justify-content:center; 
+        z-index:900; 
+        box-shadow:0 4px 18px rgba(100,116,139,.35); 
+        transition:opacity .22s ease, transform .18s ease; 
+        animation:rsChatFabPop .4s cubic-bezier(.34,1.56,.64,1) .3s both; 
+      } 
+      #rs-chat-fab:hover { transform:scale(1.08); } 
+      #rs-chat-fab:active { transform:scale(.93); } 
+      #rs-chat-fab.oculto { opacity:0; pointer-events:none; } 
+      
+      #rs-chat-fab .rs-chat-badge { 
+        position:absolute; 
+        top:2px; 
+        right:2px; 
+        width:15px; 
+        height:15px; 
+        border-radius:50%; 
+        background:#22c55e; 
+        border:2px solid var(--rs-bg,#f4f6f9); 
+        display:flex; 
+        align-items:center; 
+        justify-content:center; 
+        font-size:7px; 
+        color:#fff; 
+        font-weight:700; 
+        animation:rsChatBadgePop .35s cubic-bezier(.34,1.56,.64,1) .7s both; 
+      } 
+      
+      #rs-chat-fab .rs-chat-lock { 
+        position:absolute; 
+        bottom:-2px; 
+        right:-2px; 
+        font-size:13px; 
+        line-height:1; 
+      } 
+      
+      #rs-chat-backdrop { 
+        position:fixed; 
+        inset:0; 
+        background:rgba(0,0,0,.45); 
+        z-index:910; 
+        animation:rsChatFadeIn .2s ease; 
+      } 
+      
+      #rs-chat-sheet { 
+        position:fixed; 
+        bottom:0; 
+        left:0; 
+        right:0; 
+        height:74vh; 
+        background:var(--rs-card,#fff); 
+        border-radius:20px 20px 0 0; 
+        z-index:10000; 
+        display:flex; 
+        flex-direction:column; 
+        box-shadow:0 -8px 40px rgba(0,0,0,.18); 
+        animation:rsChatSlideUp .35s cubic-bezier(.32,.72,0,1); 
+      } 
+      
+      .rs-chat-handle-wrap { 
+        display:flex; 
+        justify-content:center; 
+        padding:11px 0 3px; 
+      } 
+      
+      .rs-chat-handle { 
+        width:36px; 
+        height:4px; 
+        border-radius:2px; 
+        background:var(--rs-borda,#e2e8f0); 
+      } 
+      
+      .rs-chat-header { 
+        padding:9px 18px 11px; 
+        border-bottom:1px solid var(--rs-borda,#e2e8f0); 
+        display:flex; 
+        align-items:center; 
+        gap:11px; 
+        flex-shrink:0; 
+      } 
+      
+      .rs-chat-header-avatar { 
+        width:36px; 
+        height:36px; 
+        border-radius:50%; 
+        background:linear-gradient(135deg,#f97316,#ef4444); 
+        display:flex; 
+        align-items:center; 
+        justify-content:center; 
+        font-size:16px; 
+        flex-shrink:0; 
+        box-shadow:0 2px 10px rgba(249,115,22,.35); 
+      } 
+      
+      /* ✅ CORREÇÃO: Título do chat usa cor clara em temas escuros */
+      .rs-chat-header-titulo { 
+        font-size:13.5px; 
+        font-weight:700; 
+        color: var(--rs-chat-texto-claro, #f1f5f9);
+        font-family:Georgia,serif; 
+        line-height:1.25; 
+        white-space:normal; 
+        overflow:visible; 
+        text-overflow:clip; 
+        max-width:85vw; 
+      } 
+      
+      .rs-chat-header-sub { 
+        font-size:10.5px; 
+        color:#22c55e; 
+        font-family:sans-serif; 
+      } 
+      
+      .rs-chat-header-close { 
+        margin-left:auto; 
+        background:none; 
+        border:none; 
+        color:var(--rs-muted,#94a3b8); 
+        font-size:17px; 
+        cursor:pointer; 
+        padding:4px 8px; 
+        border-radius:6px; 
+        line-height:1; 
+        transition:color .15s; 
+      } 
+      
+      .rs-chat-header-close:hover { 
+        color:var(--rs-chat-texto-claro,#f1f5f9); 
+      } 
+      
+      .rs-chat-messages { 
+        flex:1; 
+        overflow-y:auto; 
+        padding:14px 14px 8px; 
+        display:flex; 
+        flex-direction:column; 
+        gap:10px; 
+        scroll-behavior:smooth; 
+      } 
+      
+      .rs-chat-msg-row { 
+        display:flex; 
+        align-items:flex-end; 
+        gap:6px; 
+      } 
+      
+      .rs-chat-msg-row.user { 
+        justify-content:flex-end; 
+      } 
+      
+      .rs-chat-msg-row.assistant { 
+        justify-content:flex-start; 
+      } 
+      
+      .rs-chat-bubble { 
+        max-width:78%; 
+        padding:9px 13px; 
+        border-radius:16px; 
+        font-size:13px; 
+        line-height:1.55; 
+        word-break:break-word; 
+        white-space:pre-wrap; 
+      } 
+      
+      .rs-chat-bubble.user { 
+        background:var(--azul,#0A3D62); 
+        color:#fff; 
+        border-radius:16px 16px 4px 16px; 
+      } 
+      
+      /* ✅ CORREÇÃO: Bolha do assistente usa cor clara em temas escuros */
+      .rs-chat-bubble.assistant { 
+        background:var(--rs-borda,#e2e8f0); 
+        color: var(--rs-chat-texto, #0f172a);
+        border-radius:16px 16px 16px 4px; 
+      }
+      
+      /* Tema escuro: bolha do assistente com fundo mais escuro */
+      [data-theme="escuro"] .rs-chat-bubble.assistant,
+      [data-theme="suave"] .rs-chat-bubble.assistant,
+      [data-theme="aurora"] .rs-chat-bubble.assistant {
+        background: #334155;
+        color: #f1f5f9;
+      }
+      
+      .rs-chat-avatar-mini { 
+        width:26px; 
+        height:26px; 
+        border-radius:50%; 
+        background:linear-gradient(135deg,#f97316,#ef4444); 
+        display:flex; 
+        align-items:center; 
+        justify-content:center; 
+        font-size:11px; 
+        color:#fff; 
+        flex-shrink:0; 
+      } 
+      
+      .rs-chat-typing { 
+        display:flex; 
+        align-items:center; 
+        gap:3px; 
+        padding:10px 14px; 
+        background:var(--rs-borda,#e2e8f0); 
+        border-radius:16px 16px 16px 4px; 
+      } 
+      
+      .rs-chat-typing span { 
+        width:6px; 
+        height:6px; 
+        border-radius:50%; 
+        background:var(--rs-muted,#94a3b8); 
+        animation:rsChatTypingDot 1.2s ease-in-out infinite; 
+      } 
+      
+      .rs-chat-typing span:nth-child(2) { animation-delay:.2s; } 
+      .rs-chat-typing span:nth-child(3) { animation-delay:.4s; } 
+      
+      .rs-chat-input-row {
+        display: flex; 
+        align-items: flex-end; 
+        gap: 8px; 
+        padding: 10px 12px 12px; 
+        border-top: 1px solid var(--rs-borda, #e2e8f0); 
+        flex-shrink: 0; 
+        position: relative; 
+        z-index: 10001; 
+        background: var(--rs-card, #fff); 
+      } 
+      
+      /* ✅ CORREÇÃO: Input do chat com cor clara em temas escuros */
+      .rs-chat-input { 
+        flex:1; 
+        border:1px solid var(--rs-borda,#e2e8f0); 
+        border-radius:20px; 
+        padding:9px 14px; 
+        font-size:13px; 
+        color: var(--rs-chat-texto-claro, #f1f5f9);
+        background:var(--rs-bg,#f4f6f9); 
+        resize:none; 
+        outline:none; 
+        line-height:1.45; 
+        transition:border-color .15s; 
+        font-family:inherit; 
+        max-height:120px; 
+        overflow-y:auto; 
+      } 
+      
+      /* Tema escuro: input com fundo escuro e texto claro */
+      [data-theme="escuro"] .rs-chat-input,
+      [data-theme="suave"] .rs-chat-input,
+      [data-theme="aurora"] .rs-chat-input {
+        background: #0f1729;
+        color: #f1f5f9;
+        border-color: #334155;
+      }
+      
+      .rs-chat-input::placeholder {
+        color: var(--rs-chat-muted, #94a3b8);
+      }
+      
+      .rs-chat-input:focus { 
+        border-color:var(--azul,#0A3D62); 
+      } 
+      
+      .rs-chat-send { 
+        width:36px; 
+        height:36px; 
+        border-radius:50%; 
+        background:var(--rs-borda,#e2e8f0); 
+        border:none; 
+        display:flex; 
+        align-items:center; 
+        justify-content:center; 
+        cursor:pointer; 
+        flex-shrink:0; 
+        transition:background .2s, transform .15s; 
+      } 
+      
+      .rs-chat-send.ativo { 
+        background:var(--azul,#0A3D62); 
+      } 
+      
+      .rs-chat-send.ativo path, 
+      .rs-chat-send.ativo line, 
+      .rs-chat-send.ativo polygon { 
+        stroke:#fff; 
+      } 
+      
+      .rs-chat-send:active { 
+        transform:scale(.92); 
+      } 
+      
+      @keyframes rsChatFabPop { 
+        from { opacity:0; transform:scale(.6); } 
+        to { opacity:1; transform:scale(1); } 
+      } 
+      
+      @keyframes rsChatBadgePop { 
+        from { transform:scale(0); } 
+        to { transform:scale(1); } 
+      } 
+      
+      @keyframes rsChatSlideUp { 
+        from { transform:translateY(100%); } 
+        to { transform:translateY(0); } 
+      } 
+      
+      @keyframes rsChatFadeIn { 
+        from { opacity:0; } 
+        to { opacity:1; } 
+      } 
+      
+      @keyframes rsChatTypingDot { 
+        0%, 60%, 100% { transform:translateY(0); opacity:.5; } 
+        30% { transform:translateY(-4px); opacity:1; } 
+      } 
+      
+      .rs-chat-chip {
+        font-size:12px;
+        line-height:1.4;
+      }
+
+      .rs-chat-chip:active {
+        transform:scale(0.95);
+      }
+
+      .rs-chat-chip {
+        font-size:12px;
+        line-height:1.4;
+      }
+
+      .rs-chat-chip:active {
+        transform:scale(0.95);
+      }
+
+      /* Tema escuro: chips com fundo e texto claros */
+      [data-theme="escuro"] .rs-chat-chip,
+      [data-theme="suave"] .rs-chat-chip,
+      [data-theme="aurora"] .rs-chat-chip {
+        background: #334155 !important;
+        color: #f1f5f9 !important;
+        border-color: #475569 !important;
+      }
+
+      [data-theme="escuro"] .rs-chat-chip:hover,
+      [data-theme="suave"] .rs-chat-chip:hover,
+      [data-theme="aurora"] .rs-chat-chip:hover {
+        background: var(--azul,#0A3D62) !important;
+        color: #fff !important;
+        border-color: var(--azul,#0A3D62) !important;
+      }
+
+      @media(max-width:380px) { 
+        .rs-chat-header-titulo { font-size:12.5px; }
+        .rs-chat-chip { font-size:11px; padding:5px 10px; }
+      }
+      `;
     document.head.appendChild(style);
   }
 
@@ -4021,6 +4118,12 @@ function iniciarChatFAB(newsletter, uid, acesso) {
     const partes = ['Pergunte ao Radar'];
     if (ctx.edicaoNum) partes.push(`Edição: ${ctx.edicaoNum}`);
     if (ctx.titulo) partes.push(ctx.titulo);
+
+    // Adiciona contador de perguntas restantes
+    const restantes = Math.max(0, _chatContador.limite - _chatContador.usado);
+    if (_chatContador.limite > 0) {
+      partes.push(`(${restantes}/${_chatContador.limite})`);
+    }
     const tituloCompleto = partes.join(' - ');
 
     sheet.innerHTML = `
@@ -4051,6 +4154,39 @@ function iniciarChatFAB(newsletter, uid, acesso) {
       </div>`;
     document.body.appendChild(sheet);
 
+    // ── CHIPS DE PERGUNTAS SUGERIDAS (sempre visíveis) ────────────────────
+    const chips = _rsGerarChipsSugestoes(newsletter, acesso);
+
+    if (chips.length > 0) {
+      const chipsWrap = document.createElement('div');
+      chipsWrap.id = 'rs-chat-chips-wrap';
+      chipsWrap.style.cssText = `
+        display:flex;flex-wrap:wrap;gap:6px;padding:10px 14px;
+        border-bottom:1px solid var(--rs-borda,#e2e8f0);
+        background:var(--rs-bg,#f8fafc);
+      `;
+      
+      chipsWrap.innerHTML = chips.map(chip => `
+        <button class="rs-chat-chip" style="
+          background:var(--rs-card,#fff);border:1px solid var(--rs-borda,#e2e8f0);
+          border-radius:16px;padding:6px 12px;font-size:12px;
+          color:var(--rs-chat-texto,#0f172a);cursor:pointer;
+          transition:all .15s;white-space:nowrap;max-width:220px;
+          overflow:hidden;text-overflow:ellipsis;text-align:left;
+          font-family:inherit;
+        " onmouseover="this.style.background='var(--azul,#0A3D62)';this.style.color='#fff';this.style.borderColor='var(--azul,#0A3D62)'"
+          onmouseout="this.style.background='var(--rs-card,#fff)';this.style.color='var(--rs-chat-texto,#0f172a)';this.style.borderColor='var(--rs-borda,#e2e8f0)'"
+          onclick="if(window._chatDigitando){return;} var _ci=document.getElementById('rs-chat-input'); _ci.value='${_esc(chip).replace(/'/g, "\\'")}'; _ci.dispatchEvent(new Event('input')); document.getElementById('rs-chat-send')?.click()">
+            ${_esc(chip)}
+        </button>
+      `).join('');
+      
+      // Insere antes do container de mensagens
+      const messages = document.getElementById('rs-chat-messages');
+      messages?.parentNode?.insertBefore(chipsWrap, messages);
+    }
+
+    
     const input = document.getElementById('rs-chat-input');
     const sendBtn = document.getElementById('rs-chat-send');
 
@@ -4068,12 +4204,31 @@ function iniciarChatFAB(newsletter, uid, acesso) {
     });
     sendBtn?.addEventListener('click', _enviar);
 
-    if (!window._chatMensagens?.length) {
+    const restantesAbertura = Math.max(0, _chatContador.limite - _chatContador.usado);
+    const limiteAtingido = restantesAbertura <= 0 && _chatContador.limite > 0;
+
+    if (limiteAtingido) {
+      const inputEl = document.getElementById('rs-chat-input');
+      const sendEl = document.getElementById('rs-chat-send');
+      if (inputEl) {
+        inputEl.disabled = true;
+        inputEl.placeholder = 'Limite de perguntas atingido.';
+      }
+      if (sendEl) sendEl.disabled = true;
+
+      _adicionarMensagem('assistant',
+        'Você usou todas as perguntas disponíveis nesta edição.'
+      );
+
+      setTimeout(() => _solicitarUpgrade('chat', acesso.isAssinante), 500);
+    } else if (!window._chatMensagens?.length) {
+      // Ainda tem perguntas e é a primeira abertura: boas-vindas
       const ctx = window._chatContext || {};
       _adicionarMensagem('assistant',
-        `Olá! Pode perguntar sobre qualquer tema da Edição ${ctx.edicaoNum || '—'}. Estou aqui para ajudar.`
+        `Olá! Estou aqui para te ajudar.`
       );
     } else {
+      // Ainda tem perguntas e já existe histórico: re-renderiza
       _renderizarMensagens();
     }
 
@@ -4103,8 +4258,34 @@ function iniciarChatFAB(newsletter, uid, acesso) {
 
   function _renderizarMensagens() {
     const wrap = document.getElementById('rs-chat-messages');
-    if (!wrap) return; wrap.innerHTML = '';
-    window._chatMensagens.forEach(m => _adicionarMensagem(m.role, m.text));
+    if (!wrap) return;
+    wrap.innerHTML = ''; // Limpa o DOM
+    
+    // Renderiza diretamente no DOM sem fazer push no array
+    window._chatMensagens.forEach(m => {
+      const row = document.createElement('div');
+      row.className = `rs-chat-msg-row ${m.role}`;
+      row.innerHTML = m.role === 'assistant'
+        ? `<div class="rs-chat-avatar-mini">✦</div><div class="rs-chat-bubble assistant">${_esc(m.text)}</div>`
+        : `<div class="rs-chat-bubble user">${_esc(m.text)}</div>`;
+      wrap.appendChild(row);
+    });
+    
+    // Scroll para o final
+    wrap.scrollTop = wrap.scrollHeight;
+  }
+
+  function _atualizarTituloChat(restantes) {
+    if (_chatContador.limite <= 0) return;
+    const tituloEl = document.querySelector('.rs-chat-header-titulo');
+    if (!tituloEl) return;
+
+    const c = window._chatContext || {};
+    const partes = ['Pergunte ao Radar'];
+    if (c.edicaoNum) partes.push(`Edição: ${c.edicaoNum}`);
+    if (c.titulo) partes.push(c.titulo);
+    partes.push(`(${Math.max(0, restantes)}/${_chatContador.limite})`);
+    tituloEl.textContent = partes.join(' - ');
   }
 
   async function _enviar() {
@@ -4113,40 +4294,143 @@ function iniciarChatFAB(newsletter, uid, acesso) {
     if (!input) return;
     const texto = input.value.trim();
     if (!texto || _digitando) return;
-    input.value = ''; sendBtn?.classList.remove('ativo');
-
+    // ── 1. Valida limite local antes de enviar ─────────────────────────────
+    const restantesEnvio = Math.max(0, _chatContador.limite - _chatContador.usado);
+    if (restantesEnvio <= 0 && _chatContador.limite > 0) {
+      _adicionarMensagem('assistant', 'Você atingiu o limite de perguntas para esta edição.');
+      setTimeout(() => _solicitarUpgrade('chat', acesso.isAssinante), 400);
+      return;
+    }
+    input.value = '';
+    sendBtn?.classList.remove('ativo');
     _adicionarMensagem('user', texto);
     _digitando = true;
+    window._chatDigitando = true;   // ← flag global para os chips consultarem
     const wrap = document.getElementById('rs-chat-messages');
     const typing = document.createElement('div');
-    typing.className = 'rs-chat-msg-row assistant'; typing.id = 'rs-chat-typing-row';
-    typing.innerHTML = `<div class="rs-chat-avatar-mini">✦</div><div class="rs-chat-typing"><span></span><span></span><span></span></div>`;
-    wrap?.appendChild(typing); typing?.scrollIntoView({ behavior: 'smooth' });
+    typing.className = 'rs-chat-msg-row assistant';
+    typing.id = 'rs-chat-typing-row';
+    typing.innerHTML = `
+      <div class="rs-chat-avatar-mini">✦</div>
+      <div class="rs-chat-typing"><span></span><span></span><span></span></div>
+    `;
+    wrap?.appendChild(typing);
+    typing?.scrollIntoView({ behavior: 'smooth' });
+
+    // ── Helper: libera o estado de envio em TODOS os caminhos ──
+    const _liberar = () => { _digitando = false; window._chatDigitando = false; typing?.remove(); };
 
     try {
-      const ctx = window._chatContext; // ✅ Lê contexto ATUALIZADO
-      const res = await fetch('/api/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          pergunta: texto,
-          nid: ctx.nid,
-          municipio_cod: window._radarUser?.municipio_cod || '',
-          uid: ctx.uid,
-          segmento: window._radarUser?.segmento || '',
-          acesso_pro_temp: window._leadAcessoProTemp === true,
-          historico: window._chatMensagens.slice(-6)
-        }),
-      });
-      let data; try { data = await res.json(); } catch { _digitando = false; typing?.remove(); return; }
-      _digitando = false; typing?.remove();
-      if (!res.ok || data.erro) { _adicionarMensagem('assistant', data.erro || 'Não consegui processar.'); return; }
+      const ctx = window._chatContext;
+
+      // ══════════════════════════════════════════════════════════════════
+      // CAMADA 0 — FAQ local (instantâneo, sem API, sem token)
+      // ══════════════════════════════════════════════════════════════════
+      const _nl = window._newsletterAtual;
+      const _faq = (_nl && _nl.id === ctx.nid && (_nl.faq || [])).length ? _nl.faq : [];
+      const _match = _rsBuscarNoFaqLocal(texto, _faq);
+      if (_match) {
+        _liberar();
+        _adicionarMensagem('assistant', _match.resposta);
+        _chatContador.usado += 1;
+        _atualizarTituloChat(Math.max(0, _chatContador.limite - _chatContador.usado));
+        return;
+      }
+
+      // ══════════════════════════════════════════════════════════════════
+      // CAMADA 2 — API com TIMEOUT de 25s (nunca mais fica "rodando" preso)
+      // ══════════════════════════════════════════════════════════════════
+      const ctrl = new AbortController();
+      const tmo = setTimeout(() => ctrl.abort(), 25000);
+      let res, data;
+      try {
+        res = await fetch('/api/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: ctrl.signal,
+          body: JSON.stringify({
+            pergunta: texto,
+            nid: ctx.nid,
+            municipio_cod: window._radarUser?.municipio_cod || '',
+            uid: ctx.uid,
+            segmento: window._radarUser?.segmento || '',
+            acesso_pro_temp: window._leadAcessoProTemp === true,
+            historico: window._chatMensagens.slice(-6),
+            contexto_edicao: await _rsMontarContextoChat(ctx.nid),
+          }),
+        });
+        data = await res.json().catch(() => { throw new Error('Falha ao interpretar resposta do servidor.'); });
+      } finally {
+        clearTimeout(tmo);
+      }
+      _liberar();
+
+      // ── 2. Erro retornado pela API ───────────────────────────────────────
+      if (!res.ok || data.erro) {
+        if (data.limite_excedido) {
+          _chatContador.usado = _chatContador.limite;
+          _adicionarMensagem('assistant', 'Você atingiu o limite de perguntas para esta edição.');
+          const inputEl = document.getElementById('rs-chat-input');
+          const sendEl = document.getElementById('rs-chat-send');
+          if (inputEl) { inputEl.disabled = true; inputEl.placeholder = 'Limite atingido.'; }
+          if (sendEl) sendEl.disabled = true;
+          setTimeout(() => _solicitarUpgrade('chat', acesso.isAssinante), 400);
+          _atualizarTituloChat(0);
+          return;
+        }
+        _adicionarMensagem('assistant', data.erro || 'Não consegui processar.');
+        return;
+      }
+
+      // ── 3. Sucesso ───────────────────────────────────────────────────────
       _adicionarMensagem('assistant', data.resposta);
+      
+      // ── Botão de redirecionamento quando o roteador aponta outra edição ──
+      if (data.edicao_sugerida) {
+        const wrap = document.getElementById('rs-chat-messages');
+        if (wrap) {
+          const ed = data.edicao_sugerida;
+          const est = _rsEstadoLiberacaoSugerida(ed);
+          const edJson = JSON.stringify(ed).replace(/"/g, '&quot;');
+          const num = _esc(ed.numero);
+          const estiloBase = 'background:var(--azul,#0A3D62);color:#fff;border:none;padding:10px 16px;border-radius:12px;font-size:13px;font-weight:600;box-shadow:0 2px 8px rgba(10,61,98,.2);';
+
+          let botao;
+          if (est.liberada) {
+            botao = `<button onclick="window._rsNavegarParaEdicaoSugerida(${edJson})" style="${estiloBase}cursor:pointer">📖 Ir para Edição ${num} →</button>`;
+          } else if (est.lead) {
+            botao = `<button onclick="window._rsNavegarParaEdicaoSugerida(${edJson})" style="${estiloBase}cursor:pointer">🔒 Edição ${num} · exclusiva para assinantes</button>`;
+          } else {
+            const dFmt = est.dataLiberacao
+              ? est.dataLiberacao.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })
+              : 'em breve';
+            botao = `<button disabled style="${estiloBase}opacity:.55;cursor:not-allowed">🔒 Edição ${num} · libera em ${dFmt}</button>`;
+          }
+
+          const btnRow = document.createElement('div');
+          btnRow.className = 'rs-chat-msg-row assistant';
+          btnRow.innerHTML = `<div class="rs-chat-avatar-mini">✦</div>${botao}`;
+          wrap.appendChild(btnRow);
+          btnRow.scrollIntoView({ behavior: 'smooth', block: 'end' });
+        }
+      }
+
+      if (typeof data.perguntas_restantes === 'number') {
+        _chatContador.usado = _chatContador.limite - data.perguntas_restantes;
+      } else {
+        _chatContador.usado += 1;
+      }
+      const novosRestantes = Math.max(0, _chatContador.limite - _chatContador.usado);
+      _atualizarTituloChat(novosRestantes);
     } catch (err) {
-      _digitando = false; typing?.remove();
-      _adicionarMensagem('assistant', 'Erro de conexão. Verifique sua internet.');
+      _liberar();
+      if (err.name === 'AbortError') {
+        _adicionarMensagem('assistant', '⏳ O assistente demorou demais para responder. Tente novamente em instantes.');
+      } else {
+        _adicionarMensagem('assistant', 'Erro de conexão. Verifique sua internet.');
+      }
     }
-  }
+    }
 
   fab.onclick = () => {
     if (!temChat) { _solicitarUpgrade('chat', acesso.isAssinante); return; }
@@ -4160,6 +4444,33 @@ function iniciarChatFAB(newsletter, uid, acesso) {
     document.getElementById('rs-chat-backdrop')?.remove();
     fab.remove(); _scrollEl.removeEventListener('scroll', _onScroll);
     delete window._rsChatDestroy;
+  };
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // UX DO REDIRECIONAMENTO ENTRE EDIÇÕES
+  // ═══════════════════════════════════════════════════════════════════════
+  window._rsNavegarParaEdicaoSugerida = async function(edicaoSugerida) {
+    if (!edicaoSugerida?.id) return;
+
+    const est = _rsEstadoLiberacaoSugerida(edicaoSugerida);
+
+    if (est.liberada) {
+      _fecharChat();
+      if (typeof window.navegarParaEdicao === 'function') {
+        window.navegarParaEdicao(edicaoSugerida.id);
+      }
+      return;
+    }
+
+    if (est.lead) {
+      _solicitarUpgrade('chat', false);
+      return;
+    }
+
+    const dataFmt = est.dataLiberacao
+      ? est.dataLiberacao.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })
+      : 'em breve';
+    _adicionarMensagem('assistant', `📅 Esta edição será liberada para você em ${dataFmt}.`);
   };
 }
 
@@ -4196,44 +4507,12 @@ function marcarLida(uid, nid, manual = false) {
   _atualizarIndicadorCard(nid, true);
 }
 
-// Desmarca como lida (só manual)
-function desmarcarLida(uid, nid) {
-  const lidas = _getLidas(uid);
-  delete lidas[nid];
-  _salvarLidas(uid, lidas);
-  _atualizarIndicadorCard(nid, false);
-}
-
-// Toggle lida/não lida
-function toggleLida(uid, nid) {
-  if (_edicaoLida(uid, nid)) {
-    desmarcarLida(uid, nid);
-  } else {
-    marcarLida(uid, nid, true);
-  }
-  // Atualiza o drawer se estiver aberto
-  if (_drawer?.aberto) {
-    _atualizarIndicadoresDrawer(uid);
-  }
-}
-window.toggleLida = toggleLida;
-
 // Atualiza visualmente o indicador de um card específico (sem re-renderizar tudo)
 function _atualizarIndicadorCard(nid, lida) {
   const dot = document.querySelector(`[data-lida-nid="${nid}"]`);
   if (!dot) return;
   dot.style.background = lida ? 'transparent' : 'var(--azul, #0A3D62)';
   dot.title = lida ? 'Marcar como não lida' : 'Marcar como lida';
-}
-
-// Re-aplica indicadores em todos os cards visíveis no drawer
-function _atualizarIndicadoresDrawer(uid) {
-  const lidas = _getLidas(uid);
-  document.querySelectorAll('[data-lida-nid]').forEach(dot => {
-    const nid = dot.dataset.lidaNid;
-    const lida = !!lidas[nid];
-    dot.style.background = lida ? 'transparent' : 'var(--azul, #0A3D62)';
-  });
 }
 
 
@@ -4265,6 +4544,8 @@ const _UPGRADE_INFO = {
   chat: { icone: '✦', nome: 'Pergunte ao Radar', plano: 'Profissional', slug: 'profissional' },
   relatorio: { icone: '📋', nome: 'Relatório de Conformidade', plano: 'Profissional', slug: 'profissional' },
   calendario: { icone: '📅', nome: 'Calendário', plano: 'Essence', slug: 'essence' },
+  parecer_fundeb: { icone: '📄', nome: 'Parecer Fundeb', plano: 'Profissional', slug: 'profissional' },
+  meu_desempenho: { icone: '🧠', nome: 'Meu Desempenho', plano: 'Profissional', slug: 'profissional' },
 };
 
 function _solicitarUpgrade(tipo, isAssinante) {
@@ -4344,4 +4625,3 @@ window._mostrarSheetSessaoBloqueada = _mostrarSheetSessaoBloqueada;
 
 // ─── Inicia ───────────────────────────────────────────────────────────────────
 VerNewsletterComToken();
-
