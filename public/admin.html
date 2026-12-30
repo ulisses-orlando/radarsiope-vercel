@@ -1410,20 +1410,23 @@
         </label>
 
         <label for="filtro-vencidos" style="color:#f44336">
-          <input type="checkbox" id="filtro-vencidos"> Parcelas vencidas
+          <input type="checkbox" id="filtro-vencidos"> Parcelas vencidas <span data-n="vencidos"></span>
         </label>
         <label for="filtro-semvalor" style="color:#2196f3">
-          <input type="checkbox" id="filtro-semvalor"> Parcelas a gerar
+          <input type="checkbox" id="filtro-semvalor"> Parcelas a gerar <span data-n="semvalor"></span>
         </label>
         <label for="filtro-solicitacoes" style="color:#ff9800">
-          <input type="checkbox" id="filtro-solicitacoes"> Solicitações pendentes
+          <input type="checkbox" id="filtro-solicitacoes"> Solicitações pendentes <span data-n="solicitacoes"></span>
+        </label>
+        <label for="filtro-feedbacks" style="color:purple">
+          <input type="checkbox" id="filtro-feedbacks"> Feedbacks <span data-n="feedbacks"></span>
         </label>
 
         <!-- Botões de ação e navegação -->
         <div style="display:flex; gap:10px; align-items:center;">
           <button id="btn-listar" onclick="iniciarConsultaUsuarios()">🔍 Listar</button>
           <button id="btn-anterior" onclick="irParaPaginaAnterior()" disabled>◀ Anterior</button>
-          <button id="btn-proxima" onclick="carregarUsuariosComFiltro()" disabled>▶ Próxima</button>
+          <button id="btn-proxima" onclick="irParaProximaPagina()" disabled>▶ Próxima</button>
           <button id="btn-primeira" onclick="irParaPrimeiraPagina()" disabled>⏮ Primeira</button>
 
           <span id="status-consulta" style="font-style:italic; color:#555;"></span>
@@ -1435,13 +1438,13 @@
       <table style="margin-top:10px; width:100%; border-collapse:collapse;">
         <thead>
           <tr>
-            <th>Nome</th>
-            <th>Email</th>
-            <th>UF</th>
-            <th>Município</th>
-            <th>Perfil</th>
-            <th>Ativo</th>
-            <th>Alerta</th>
+            <th data-ordem="nome">Nome ↕</th>
+            <th data-ordem="email">Email ↕</th>
+            <th data-ordem="cod_uf">UF ↕</th>
+            <th data-ordem="nome_municipio">Município ↕</th>
+            <th data-ordem="tipo_perfil">Perfil ↕</th>
+            <th data-ordem="ativo">Ativo ↕</th>
+            <th data-ordem="prioridade">Alerta ↕</th>
             <th>Ações</th>
           </tr>
         </thead>
@@ -2540,6 +2543,7 @@
   <script src="js/drawer-usuario.js"></script>
   <script src="js/admin-votacoes.js"></script>
   <script src="js/feedbacks.js"></script>
+  <script src="js/usuarios-lista.js"></script>
   <script src="js/alertasPush.js"></script>
   <script src="js/site.js"></script>
   <script src="js/functions.js"></script>
