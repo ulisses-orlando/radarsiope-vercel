@@ -244,61 +244,152 @@ async function _buscarDetalhesEdicao(uid, newsletterId) {
 // ────────────────────────────────────────────────────────────────────────
 // Abrir revisão de uma edição a partir do resumo
 // ────────────────────────────────────────────────────────────────────────
+// ────────────────────────────────────────────────────────────────────────
+// Helpers locais
+// ────────────────────────────────────────────────────────────────────────
+function _formatarDataResumo(value) {
+  if (!value) return '—';
+  try {
+    const d = value?._seconds ? new Date(value._seconds * 1000) : new Date(value);
+    return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  } catch { return '—'; }
+}
+
+// ────────────────────────────────────────────────────────────────────────
+// Abrir lista de tentativas da edição (igual ao "Seus Resultados" do quizApp)
+// Depois, cada "Ver respostas" abre a revisão daquela tentativa.
+// ────────────────────────────────────────────────────────────────────────
 async function _abrirRevisaoDaEdicao(uid, newsletterId) {
-  // Mostra loading no botão clicado
   const btn = document.querySelector(`[data-newsletter-id="${newsletterId}"]`);
   if (btn) {
     btn.disabled = true;
     btn.textContent = '⏳';
   }
-  
+
   try {
     const detalhes = await _buscarDetalhesEdicao(uid, newsletterId);
-    
+
     if (!detalhes.revisao_liberada) {
       alert('🔒 As respostas ficam disponíveis após a aprovação ou ao esgotar as tentativas.');
       return;
     }
-    
+
     if (!detalhes.tentativas || detalhes.tentativas.length === 0) {
       alert('Nenhuma tentativa encontrada para esta edição.');
       return;
     }
-    
-    // Ordena tentativas: mais antiga primeiro (índice 0 = 1ª tentativa)
-    // Compatível com quizApp: considera TODAS as finalizadas (aprovadas e reprovadas)
-    // para a lista de navegação do modal de revisão.
-    const tentativasOrdenadas = [...detalhes.tentativas].reverse();
-    const tentativasFinalizadas = tentativasOrdenadas.filter(t =>
-      t.status === 'finalizada' && Array.isArray(t.detalhes) && t.detalhes.length > 0
-    );
 
-    if (tentativasFinalizadas.length === 0) {
-      alert('Nenhuma tentativa finalizada encontrada para revisão.');
-      return;
-    }
+    // Mais recente primeiro (mesma ordem visual do modal de histórico do quizApp)
+    const tentativas = [...detalhes.tentativas];
+    const tentativas_total = tentativas.length;
+    const tentativas_max = detalhes.tentativas_max || tentativas_total;
+    const revisaoLiberada = detalhes.revisao_liberada === true;
+    const perguntas = Array.isArray(detalhes.perguntas) ? detalhes.perguntas : [];
 
-    // Começa na tentativa de melhor pontuação (mesma regra do card do quizApp)
-    const tentativaMelhor = tentativasFinalizadas.reduce((melhor, atual) =>
-      (atual.pontuacao ?? 0) > (melhor.pontuacao ?? 0) ? atual : melhor
-    );
+    const linhas = tentativas.map((t, i) => {
+      // número: 3ª, 2ª, 1ª (mais recente no topo)
+      const numero = tentativas.length - i;
+      const data = _formatarDataResumo(t.criado_em);
+      const status = t.status || 'finalizada';
+      let icone, label, pontuacaoDisplay;
 
-    // Número da tentativa = posição na lista completa ordenada (1ª, 2ª, …)
-    // (mantém a numeração consistente com o histórico do quizApp)
-    const numeroTentativa = tentativasOrdenadas.indexOf(tentativaMelhor) + 1;
+      if (status === 'abandonada') {
+        icone = '⏸️';
+        label = 'Abandonada';
+        pontuacaoDisplay = '—';
+      } else if (t.aprovado) {
+        icone = '✅';
+        label = 'Aprovado';
+        pontuacaoDisplay = `${t.pontuacao ?? 0}%`;
+      } else {
+        icone = '❌';
+        label = 'Não aprovado';
+        pontuacaoDisplay = `${t.pontuacao ?? 0}%`;
+      }
 
-    // Reaproveita o modal do quizApp, passando só as finalizadas para a navegação
-    // ← → (assim o usuário vê aprovadas e reprovadas, como em "Ver resultados")
-    if (window.QuizManager?.abrirModalRevisao) {
-      window.QuizManager.abrirModalRevisao(
-        tentativaMelhor,
-        numeroTentativa,
-        detalhes.perguntas,
-        tentativasFinalizadas
-      );
-    } else {
-      alert('Módulo de quiz não carregado. Recarregue a página.');
-    }
+      const podeRever = revisaoLiberada && status === 'finalizada'
+        && Array.isArray(t.detalhes) && t.detalhes.length > 0;
+
+      return `
+        <div class="rs-quiz-hist-item">
+          <div class="rs-quiz-hist-row">
+            <span class="rs-quiz-hist-num">${numero}ª</span>
+            <span class="rs-quiz-hist-score ${t.aprovado ? 'aprovado' : 'reprovado'}">${pontuacaoDisplay}</span>
+            <span class="rs-quiz-hist-status">${icone} ${label}</span>
+            <span class="rs-quiz-hist-data">${data}</span>
+          </div>
+          ${podeRever ? `<button type="button" class="rs-quiz-hist-rever" data-idx="${i}">Ver respostas</button>` : ''}
+        </div>
+      `;
+    }).join('');
+
+    document.getElementById('rs-quiz-resumo-hist-overlay')?.remove();
+
+    const overlay = document.createElement('div');
+    overlay.id = 'rs-quiz-resumo-hist-overlay';
+    overlay.className = 'rs-quiz-overlay';
+    overlay.innerHTML = `
+      <div class="rs-quiz-modal" role="dialog" aria-modal="true" aria-label="Histórico de tentativas da edição">
+        <header id="rs-quiz-header">
+          <div class="rs-quiz-header-left">
+            <span class="rs-quiz-badge">Quiz</span>
+            <span>Seus Resultados</span>
+          </div>
+          <button id="rs-quiz-resumo-hist-fechar" aria-label="Fechar">✕</button>
+        </header>
+        <div id="rs-quiz-body" style="padding: 20px;">
+          <p class="rs-quiz-hist-meta">
+            ${tentativas_total} de ${tentativas_max} tentativa${tentativas_max > 1 ? 's' : ''} realizada${tentativas_total > 1 ? 's' : ''}
+          </p>
+          <div class="rs-quiz-hist-lista">
+            ${linhas}
+          </div>
+        </div>
+        <footer id="rs-quiz-footer" style="display:flex;">
+          <button id="rs-quiz-resumo-hist-ok" type="button">Fechar</button>
+        </footer>
+      </div>
+    `;
+
+    document.body.appendChild(overlay);
+    document.body.style.overflow = 'hidden';
+
+    const fechar = () => {
+      overlay.remove();
+      document.body.style.overflow = '';
+    };
+
+    document.getElementById('rs-quiz-resumo-hist-fechar').addEventListener('click', fechar);
+    document.getElementById('rs-quiz-resumo-hist-ok').addEventListener('click', fechar);
+    overlay.addEventListener('click', (e) => { if (e.target === overlay) fechar(); });
+
+    // "Ver respostas" de cada tentativa finalizada (aprovada OU reprovada)
+    overlay.querySelectorAll('.rs-quiz-hist-rever').forEach(btnRever => {
+      btnRever.addEventListener('click', () => {
+        const i = parseInt(btnRever.dataset.idx, 10);
+        const tentativa = tentativas[i];
+        const numero = tentativas.length - i;
+
+        // Lista só das finalizadas com detalhes (aprovadas e reprovadas)
+        // para a navegação ← → do modal de revisão
+        const finalizadasParaNav = tentativas.filter(t =>
+          t.status === 'finalizada' && Array.isArray(t.detalhes) && t.detalhes.length > 0
+        );
+
+        fechar();
+
+        if (window.QuizManager?.abrirModalRevisao) {
+          window.QuizManager.abrirModalRevisao(
+            tentativa,
+            numero,
+            perguntas,
+            finalizadasParaNav
+          );
+        } else {
+          alert('Módulo de quiz não carregado. Recarregue a página.');
+        }
+      });
+    });
   } catch (err) {
     console.error('[QuizResumo] Erro ao abrir revisão:', err);
     alert('Erro ao carregar respostas. Tente novamente.');
