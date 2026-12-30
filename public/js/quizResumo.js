@@ -210,6 +210,7 @@ async function _buscarResumoGeral(uid) {
     method: 'GET',
     cache: 'no-store',
     headers: {
+      ...window._hdrCred?.(),
       'Cache-Control': 'no-cache, no-store, must-revalidate',
       'Pragma': 'no-cache'
     }
@@ -229,6 +230,7 @@ async function _buscarDetalhesEdicao(uid, newsletterId) {
     method: 'GET',
     cache: 'no-store',
     headers: {
+      ...window._hdrCred?.(),
       'Cache-Control': 'no-cache, no-store, must-revalidate',
       'Pragma': 'no-cache'
     }

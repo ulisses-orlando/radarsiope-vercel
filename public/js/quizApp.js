@@ -218,7 +218,7 @@ async function _abrirQuizModal(nid, uid) {
     const idField = _tipoQuiz === 'especial' ? 'quizzes_especiais_id' : 'newsletter_id';
     const resp = await fetch('/api/pagamentoMP?acao=quiz-iniciar', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...window._hdrCred?.() },
       body: JSON.stringify({ uid, [idField]: nid })
     });
     const data = await resp.json();
@@ -322,7 +322,7 @@ async function _cancelarQuiz(nid, uid) {
     // Fire-and-forget: não bloqueia o fechamento do modal se falhar
     fetch('/api/pagamentoMP?acao=quiz-abandonar', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...window._hdrCred?.() },
       body: JSON.stringify({
         uid,
         tentativa_id: _state.tentativaId,
@@ -778,7 +778,7 @@ function _abrirModalRevisao(tentativa, numero, perguntasExternas = null, todasTe
 async function _buscarHistorico(uid, nid) {
     const idParam = _tipoQuiz === 'especial' ? 'quizzes_especiais_id' : 'newsletter_id';
     const url = `/api/pagamentoMP?acao=quiz-historico&uid=${encodeURIComponent(uid)}&${idParam}=${encodeURIComponent(nid)}`;
-    const resp = await fetch(url, { method: 'GET' });
+    const resp = await fetch(url, { method: 'GET', headers: window._hdrCred?.() });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const data = await resp.json();
     if (!data.ok) throw new Error(data.message || 'Erro ao buscar histórico');
@@ -808,7 +808,7 @@ async function _salvarNoBackend({ pontuacao, aprovado, tentativa_id }) {
   };
   const resp = await fetch('/api/pagamentoMP?acao=salvar-quiz', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...window._hdrCred?.() },
     body: JSON.stringify(payload)
   });
   if (!resp.ok) {

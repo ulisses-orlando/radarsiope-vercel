@@ -625,7 +625,7 @@ async function gerarNovoLinkAcesso(uid, assinaturaId) {
     const resp = await fetch('/api/pagamentoMP?acao=regenerar-token-ativacao', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ uid, assinaturaId }),
+      body: JSON.stringify({ ...window._credApp?.(), assinaturaId }),
     });
 
     const data = await resp.json().catch(() => ({}));

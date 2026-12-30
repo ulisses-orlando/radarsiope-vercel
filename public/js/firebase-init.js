@@ -22,6 +22,8 @@ window._credApp = function () {
   return null;
 };
 
+window._hdrCred = () => ({ 'x-rs-cred': encodeURIComponent(JSON.stringify(window._credApp() || {})) });
+
 async function _autenticarApp() {
   try {
     // Aguarda o Firebase restaurar o login salvo

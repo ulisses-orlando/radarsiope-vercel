@@ -238,7 +238,7 @@
   }
 
   async function _buscarQuizResumo(uid) {
-    const resp = await fetch('/api/pagamentoMP?acao=quiz-resumo-geral&uid=' + encodeURIComponent(uid));
+    const resp = await fetch('/api/pagamentoMP?acao=quiz-resumo-geral&uid=' + encodeURIComponent(uid), { headers: window._hdrCred?.() });
     if (!resp.ok) throw new Error('HTTP ' + resp.status);
     const data = await resp.json();
     return data.ok ? data : null;
