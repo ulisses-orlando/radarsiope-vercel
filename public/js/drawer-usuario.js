@@ -76,6 +76,7 @@ async function _incrementarContador(campo, delta = 1) {
  * Se o doc não existir, inicializa com zeros sem varrer dados.
  */
 async function atualizarBadgeUsuarios() {
+  if (window.atualizarPendenciasUsuarios) return window.atualizarPendenciasUsuarios();
   const badge = document.getElementById('badge-usuarios');
   if (!badge) return;
   try {

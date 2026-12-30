@@ -869,7 +869,9 @@ async function carregarResumoLeads(periodoDias = 30) {
 
 async function carregarResumoPagamentos(periodoDias = 30) {
   const dataMinima = getDataMinima(periodoDias);
-  const usuariosSnap = await db.collection("usuarios").get();
+  const pagamentosSnap = await db.collectionGroup("pagamentos")
+    .where("data_pagamento", ">=", dataMinima)
+    .get();
 
   const contagem = {
     pago: 0,
@@ -877,19 +879,13 @@ async function carregarResumoPagamentos(periodoDias = 30) {
     cancelado: 0
   };
 
-  await Promise.all(usuariosSnap.docs.map(async usuarioDoc => {
-    const pagamentosSnap = await usuarioDoc.ref
-      .collection("pagamentos")
-      .where("data_pagamento", ">=", dataMinima)
-      .get();
-
-    pagamentosSnap.forEach(doc => {
-      const status = doc.data().status?.toLowerCase();
-      if (contagem.hasOwnProperty(status)) {
-        contagem[status]++;
-      }
-    });
-  }));
+  pagamentosSnap.forEach(doc => {
+    if (doc.ref.path.split('/')[2] !== 'assinaturas') return;
+    const status = doc.data().status?.toLowerCase();
+    if (contagem.hasOwnProperty(status)) {
+      contagem[status]++;
+    }
+  });
 
   if (window.graficoPagamentos) {
     graficoPagamentos.data.labels = Object.keys(contagem);

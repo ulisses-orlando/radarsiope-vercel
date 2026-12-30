@@ -184,6 +184,11 @@ async function fbCarregarMais() {
 }
 
 // ─── Renderizar card ──────────────────────────────────────────────────────────
+function _fbEsc(v) {
+  return String(v ?? '').replace(/[&<>"']/g, c =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
 function _fbRenderCard(fb) {
   const lista = document.getElementById('fb-lista');
   if (!lista) return;
@@ -201,7 +206,7 @@ function _fbRenderCard(fb) {
   const respostaHtml = fb.resposta_admin
     ? `<div style="background:#f0fdf4;border-left:3px solid #22c55e;border-radius:4px;
         padding:8px 10px;margin-top:8px;font-size:12px;color:#166534">
-        💬 <strong>Resposta:</strong> ${fb.resposta_admin}
+        💬 <strong>Resposta:</strong> ${_fbEsc(fb.resposta_admin)}
         <span style="font-size:11px;color:#94a3b8;margin-left:8px">${fb.data_resposta
       ? (fb.data_resposta.toDate ? fb.data_resposta.toDate() : new Date(fb.data_resposta))
         .toLocaleDateString('pt-BR')
@@ -211,7 +216,7 @@ function _fbRenderCard(fb) {
 
 const notaHtml = fb.nota_interna
   ? `<div class="fb-nota-area" style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
-      <span>🔒 Nota interna: ${fb.nota_interna}</span>
+      <span>🔒 Nota interna: ${_fbEsc(fb.nota_interna)}</span>
       <button onclick="fbExcluirNota('${fb.nid}','${fb.id}')"
         title="Excluir nota"
         style="background:none;border:none;cursor:pointer;color:#ef4444;font-size:13px;
@@ -257,13 +262,13 @@ const notaHtml = fb.nota_interna
       gap:8px;flex-wrap:wrap;margin-bottom:8px">
       <div>
         <div style="font-size:11px;color:#0284c7;font-weight:700;margin-bottom:2px">
-          📰 ${nlLabel}
+          📰 ${_fbEsc(nlLabel)}
         </div>
         <div style="font-size:11px;color:#94a3b8">
-          ${fb.nome || fb.email || 'Anônimo'}
-          ${fb.email ? `· ${fb.email}` : ''}
-          ${fb.segmento ? `· ${fb.segmento}` : ''}
-          ${fb.plano ? `· Plano: ${fb.plano}` : ''}
+          ${_fbEsc(fb.nome || fb.email || 'Anônimo')}
+          ${fb.email ? `· ${_fbEsc(fb.email)}` : ''}
+          ${fb.segmento ? `· ${_fbEsc(fb.segmento)}` : ''}
+          ${fb.plano ? `· Plano: ${_fbEsc(fb.plano)}` : ''}
         </div>
       </div>
       <div style="display:flex;align-items:center;gap:8px;flex-shrink:0">
@@ -277,7 +282,7 @@ const notaHtml = fb.nota_interna
     </div>
     <div style="font-size:13px;color:#334155;line-height:1.6;
       background:#f8fafc;border-radius:6px;padding:10px 12px">
-      "${fb.texto || '—'}"
+      "${_fbEsc(fb.texto || '—')}"
     </div>
     ${respostaHtml}
     ${notaHtml}
@@ -329,16 +334,17 @@ async function fbResponder(nid, fbId) {
     const resposta = prompt(`Resposta para ${fb.email}:`);
     if (!resposta) return;
     try {
-      await fetch('/api/enviarEmail', {
+      const envio = await adminFetch('/api/enviarEmail', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           nome: fb.nome || 'Leitor',
           email: fb.email,
           assunto: 'Resposta ao seu feedback',
-          mensagemHtml: `<p>Olá ${fb.nome || ''},</p><p>${resposta}</p>`,
+          mensagemHtml: `<p>Olá ${_fbEsc(fb.nome)},</p><p>${_fbEsc(resposta)}</p>`,
         }),
       });
+      if (!envio.ok) throw new Error(`Falha no envio do e-mail (HTTP ${envio.status}).`);
       await db.collection('newsletters').doc(nid)
         .collection('feedbacks').doc(fbId)
         .update({
@@ -420,7 +426,7 @@ async function fbResponderApp(nid, fbId) {
       box-shadow:0 10px 40px rgba(0,0,0,.2)">
       <h3 style="margin:0 0 4px;font-size:15px">💬 Responder no app</h3>
       <p style="margin:0 0 14px;font-size:12px;color:#64748b">
-        Para: ${fb.nome || fb.email || 'Assinante'} · ${edicaoLabel}
+        Para: ${_fbEsc(fb.nome || fb.email || 'Assinante')} · ${_fbEsc(edicaoLabel)}
       </p>
       <label style="font-size:12px;font-weight:700;color:#334155">Título</label>
       <input id="fb-resp-titulo" type="text" maxlength="80"
@@ -535,7 +541,12 @@ async function fbExportarCSV() {
       });
     }));
 
-    const csv = rows.map(r => r.join(';')).join('\n');
+    const celula = c => {
+      let s = String(c ?? '').replace(/^"|"$/g, '');
+      if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`; // evita fórmula no Excel
+      return `"${s.replace(/"/g, '""')}"`;
+    };
+    const csv = rows.map(r => r.map(celula).join(';')).join('\n');
     const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
