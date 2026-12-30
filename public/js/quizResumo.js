@@ -266,29 +266,35 @@ async function _abrirRevisaoDaEdicao(uid, newsletterId) {
     }
     
     // Ordena tentativas: mais antiga primeiro (índice 0 = 1ª tentativa)
+    // Compatível com quizApp: considera TODAS as finalizadas (aprovadas e reprovadas)
+    // para a lista de navegação do modal de revisão.
     const tentativasOrdenadas = [...detalhes.tentativas].reverse();
-    
-    // ✅ CORREÇÃO: encontrar a tentativa com a MELHOR pontuação entre as finalizadas
-    const tentativasFinalizadas = tentativasOrdenadas.filter(t => t.status === 'finalizada');
-    const tentativaMelhor = tentativasFinalizadas.reduce((melhor, atual) => 
-      (atual.pontuacao ?? 0) > (melhor.pontuacao ?? 0) ? atual : melhor
+    const tentativasFinalizadas = tentativasOrdenadas.filter(t =>
+      t.status === 'finalizada' && Array.isArray(t.detalhes) && t.detalhes.length > 0
     );
-    
-    if (!tentativaMelhor) {
-      alert('Nenhuma tentativa finalizada encontrada.');
+
+    if (tentativasFinalizadas.length === 0) {
+      alert('Nenhuma tentativa finalizada encontrada para revisão.');
       return;
     }
-    
-    // Calcula o número da tentativa (posição no array ordenado + 1)
+
+    // Começa na tentativa de melhor pontuação (mesma regra do card do quizApp)
+    const tentativaMelhor = tentativasFinalizadas.reduce((melhor, atual) =>
+      (atual.pontuacao ?? 0) > (melhor.pontuacao ?? 0) ? atual : melhor
+    );
+
+    // Número da tentativa = posição na lista completa ordenada (1ª, 2ª, …)
+    // (mantém a numeração consistente com o histórico do quizApp)
     const numeroTentativa = tentativasOrdenadas.indexOf(tentativaMelhor) + 1;
-    
-    // Reaproveita o modal do quizApp
+
+    // Reaproveita o modal do quizApp, passando só as finalizadas para a navegação
+    // ← → (assim o usuário vê aprovadas e reprovadas, como em "Ver resultados")
     if (window.QuizManager?.abrirModalRevisao) {
       window.QuizManager.abrirModalRevisao(
         tentativaMelhor,
         numeroTentativa,
         detalhes.perguntas,
-        tentativasOrdenadas
+        tentativasFinalizadas
       );
     } else {
       alert('Módulo de quiz não carregado. Recarregue a página.');
