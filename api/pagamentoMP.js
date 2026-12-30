@@ -735,9 +735,12 @@ async function _handleSolicitarLinkAcesso(req, res) {
 // POST ?acao=regenerar-token-ativacao  { uid, assinaturaId }
 // Não devolve mais o link na resposta: ele só chega pelo e-mail cadastrado.
 async function _handleRegenerarTokenAtivacao(req, res) {
-  const { uid, assinaturaId } = req.body || {};
-  if (!uid || !assinaturaId) {
-    return json(res, 400, { ok: false, message: 'uid e assinaturaId são obrigatórios.' });
+  const sess = await _exigirSessaoAssinante(req, res);
+  if (!sess) return;
+  const uid = sess.uid;
+  const { assinaturaId } = req.body || {};
+  if (!assinaturaId) {
+    return json(res, 400, { ok: false, message: 'assinaturaId é obrigatório.' });
   }
 
   try {
@@ -2115,6 +2118,24 @@ async function _marcarQuizRespondido(fonteRef, tipo, fonteData) {
 // Garante que abrir o quiz já consome uma tentativa, impedindo burla por
 // repetição de abertura. Se houver tentativa 'em_andamento' com mais de 30 min,
 // considera abandonada automaticamente (proteção contra crash do navegador).
+const _ACOES_QUIZ = ['quiz-iniciar', 'quiz-abandonar', 'salvar-quiz', 'quiz-historico', 'quiz-resumo-geral', 'quiz-detalhes-edicao'];
+
+// O uid do quiz vem da sessão (ou do link do lead), nunca do que o navegador informa
+async function _autorizarQuiz(req, res) {
+  let cred = {};
+  try { cred = JSON.parse(decodeURIComponent(req.headers['x-rs-cred'] || '')) || {}; } catch { }
+  const c = await _identificarChamador({ body: cred, headers: req.headers }, res);
+  if (!c) return false;
+  const dados = (req.method === 'GET' ? req.query : req.body) || {};
+  if (c.tipo === 'assinante') { dados.uid = c.uid; return true; }
+  if (dados.quizzes_especiais_id || (dados.newsletter_id && dados.newsletter_id !== c.newsletterId)) {
+    json(res, 403, { ok: false, message: 'Este link não dá acesso a este quiz.' });
+    return false;
+  }
+  dados.uid = String(c.leadId);
+  return true;
+}
+
 async function _handleQuizIniciar(req, res) {
   if (req.method !== 'POST') return json(res, 405, { ok: false, message: 'Método não permitido.' });
   const { uid, newsletter_id, quizzes_especiais_id } = req.body || {};
@@ -2647,6 +2668,8 @@ export default async function handler(req, res) {
       if (!adm) return;
       return _handleAdminEnviarLinkAcesso(req, res);
     }
+
+    if (_ACOES_QUIZ.includes(acao) && !(await _autorizarQuiz(req, res))) return;
 
     if (req.method === 'GET' && acao === 'quiz-historico') {
       return _handleQuizHistorico(req, res);
