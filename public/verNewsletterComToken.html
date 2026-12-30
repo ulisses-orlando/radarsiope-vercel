@@ -893,12 +893,53 @@
     #rs-loading {
       display: flex;
       flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      min-height: 70dvh;
-      gap: 14px;
+      gap: 10px;
       color: var(--rs-muted);
       font-size: 14px;
+    }
+
+    .rs-sk-header {
+      background: var(--azul);
+      padding: 18px 16px;
+    }
+
+    .rs-sk-header .rs-skeleton {
+      background: rgba(255, 255, 255, .18);
+      animation: none;
+    }
+
+    .rs-sk-card {
+      margin: 0 26px;
+      padding: 16px 14px;
+      background: var(--rs-card);
+      border: 1px solid var(--rs-borda);
+      border-radius: var(--radius);
+    }
+
+    .rs-sk-card .rs-sk-line {
+      width: 90%;
+      margin-top: 10px;
+    }
+
+    #rs-loading-msg {
+      text-align: center;
+      padding: 6px 16px;
+    }
+
+    #rs-loading-lento {
+      text-align: center;
+      padding: 0 16px;
+    }
+
+    #rs-loading-lento button {
+      margin-left: 6px;
+      background: none;
+      border: 0;
+      color: var(--rs-link);
+      font: inherit;
+      font-weight: 700;
+      text-decoration: underline;
+      cursor: pointer;
     }
 
     .rs-spinner {
@@ -2026,10 +2067,34 @@
 
 <body>
 
-  <!-- ── Loading ─────────────────────────────────────────────────────────────── -->
-  <div id="rs-loading">
-    <div class="rs-spinner"></div>
-    <span>Carregando o conteúdo …</span>
+  <!-- Aplica o tema salvo antes da primeira pintura do conteúdo -->
+  <script>
+    try {
+      document.body.setAttribute('data-theme', localStorage.getItem('radar-tema') || 'claro');
+    } catch (e) { document.body.setAttribute('data-theme', 'claro'); }
+  </script>
+
+  <!-- ── Loading (skeleton, sem conteúdo real) ───────────────────────────────── -->
+  <div id="rs-loading" role="status">
+    <div class="rs-sk-header" aria-hidden="true">
+      <div class="rs-skeleton rs-sk-title"></div>
+      <div class="rs-skeleton rs-sk-line"></div>
+    </div>
+    <span id="rs-loading-msg">Carregando o conteúdo…</span>
+    <span id="rs-loading-lento" hidden>Sua conexão está lenta, ainda carregando…
+      <button type="button" onclick="location.reload()">Tentar novamente</button>
+    </span>
+    <div class="rs-sk-card" aria-hidden="true">
+      <div class="rs-skeleton rs-sk-title"></div>
+      <div class="rs-skeleton rs-sk-bar"></div>
+      <div class="rs-skeleton rs-sk-line"></div>
+    </div>
+    <div class="rs-sk-card" aria-hidden="true">
+      <div class="rs-skeleton rs-sk-title"></div>
+      <div class="rs-skeleton rs-sk-line"></div>
+      <div class="rs-skeleton rs-sk-line"></div>
+      <div class="rs-skeleton rs-sk-line"></div>
+    </div>
   </div>
 
   <!-- ── Erro ────────────────────────────────────────────────────────────────── -->
