@@ -122,7 +122,7 @@
     <!-- Loading -->
     <div id="estado-loading">
       <div class="spinner"></div>
-      <div class="msg" id="msg-loading">Buscando sua edição mais recente…</div>
+      <div class="msg" id="msg-loading">Buscando õ conteúdo mais recente…</div>
     </div>
 
     <!-- Erro / Expirado / Sem sessão -->
@@ -131,12 +131,6 @@
       <div id="acoes-erro"></div>
     </div>
   </div>
-
-  <script src="https://www.gstatic.com/firebasejs/10.0.0/firebase-app-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.0.0/firebase-firestore-compat.js"></script>
-  <script src="/js/firebase-init.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-  <script src="/js/supabase-browser.js"></script>
 
   <script>
     (async function () {
@@ -147,11 +141,6 @@
         document.getElementById('estado-erro').style.display = 'block';
         document.getElementById('msg-erro').innerHTML = msg;
         document.getElementById('acoes-erro').innerHTML = acoes;
-      }
-
-      function atualizarMsg(txt) {
-        const el = document.getElementById('msg-loading');
-        if (el) el.textContent = txt;
       }
 
       // ── 1. Verificar se veio com parâmetros na URL (link do e-mail) ───────────
@@ -179,65 +168,8 @@
         return;
       }
 
-      const { uid, assinaturaId, segmento } = sessao;
-
-      try {
-        // ── Assinante → delega inteiramente ao verNewsletterComToken ─────────────
-        // Toda a lógica de sessão, plano e acesso fica em verNewsletterComToken.js:
-        //   • com session_id  → _tentarModoAssinante (carrega edição mais recente)
-        //   • sem session_id  → _tentarModoAlerta    (legacy / verifica status)
-        //   • pendente_pagamento / inativo → exibe mensagem adequada
-        // Não depende mais de documentos em envios/.
-        if (segmento === 'assinante') {
-          window.location.replace('/verNewsletterComToken.html');
-          return;
-        }
-
-        // ── Lead → Supabase ───────────────────────────────────────────────────
-        atualizarMsg('Buscando sua edição mais recente…');
-        const { data, error } = await window.supabase
-          .from('leads_envios')
-          .select('*')
-          .eq('lead_id', uid)
-          .order('data_envio', { ascending: false })
-          .limit(1)
-          .maybeSingle();
-
-        if (error || !data) {
-          mostrarErro(
-            '<strong>Nenhuma edição disponível.</strong><br>Acesse pelo link enviado por e-mail.',
-            '<a href="/login.html" class="btn-outline">Fazer login</a>'
-          );
-          return;
-        }
-
-        // ── 3. Verificar expiração ────────────────────────────────────────────
-        const expiraEm = data.expira_em ? new Date(data.expira_em) : null;
-        if (expiraEm && new Date() > expiraEm) {
-          mostrarErro(
-            '<strong>Seu acesso a esta edição expirou.</strong><br>Acesse pelo último link recebido por e-mail.',
-            '<a href="/login.html" class="btn">Fazer login</a>'
-          );
-          return;
-        }
-
-        // ── 4. Montar URL e redirecionar ──────────────────────────────────────
-        const destParams = new URLSearchParams({
-          uid,
-          env:   String(data.id),
-          nid:   data.newsletter_id || data.nid,
-          token: data.token_acesso,
-        });
-
-        window.location.replace('/verNewsletterComToken.html?' + destParams.toString());
-
-      } catch (e) {
-        console.error('[app.html]', e);
-        mostrarErro(
-          '<strong>Erro ao carregar.</strong><br>' + (e.message || 'Tente novamente.'),
-          '<a href="/login.html" class="btn-outline">Fazer login</a>'
-        );
-      }
+      // O verNewsletterComToken valida o acesso (lead sem link vê a tela de acesso)
+      window.location.replace('/verNewsletterComToken.html');
     })();
   </script>
 </body>
