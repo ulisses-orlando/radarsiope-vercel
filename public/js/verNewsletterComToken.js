@@ -311,9 +311,25 @@ function getParams() {
 
 // ─── UI helpers ───────────────────────────────────────────────────────────────
 
+let _timerConexaoLenta = null;
+
+function definirEtapa(msg) {
+  const el = document.getElementById('rs-loading-msg');
+  if (el) el.textContent = msg;
+}
+
 function mostrarLoading(sim) {
   const el = document.getElementById('rs-loading');
   if (el) el.style.display = sim ? 'flex' : 'none';
+
+  clearTimeout(_timerConexaoLenta);
+  const lento = document.getElementById('rs-loading-lento');
+  if (lento) lento.hidden = true;
+
+  if (sim) {
+    definirEtapa('Carregando o conteúdo…');
+    _timerConexaoLenta = setTimeout(() => { if (lento) lento.hidden = false; }, 8000);
+  }
 }
 
 function mostrarErro(msg, detalhe = '') {
@@ -1272,7 +1288,6 @@ async function renderReactions(nid, uid) {
   let minha = null;
 
   try {
-    await db.collection('newsletters').doc(nid).get(); // mantém listener ativo
     // Chave inclui nid + uid para isolar voto por edição e por usuário
     minha = localStorage.getItem(`rs_rx_${nid}_${uid || 'anon'}`);
   } catch (e) { /* não fatal */ }
@@ -2073,6 +2088,8 @@ async function _tentarModoAssinante(dadosSessao) {
 
     publicarRadarUser(destinatario, 'assinantes', sessao.assinaturaId);
 
+    definirEtapa('Carregando a edição…');
+
     // Busca edições publicadas e aplica drip semanal
     const dataAtivacao = sessao.data_ativacao
       ? new Date(sessao.data_ativacao)
@@ -2093,6 +2110,7 @@ async function _tentarModoAssinante(dadosSessao) {
       return true;
     }
 
+    definirEtapa('Preparando o conteúdo…');
     const newsletter = edicoesLiberadas[0]; // já ordenado desc → mais recente liberada
     const nid = newsletter.id;
     window._newsletterAtual = newsletter;
@@ -2494,8 +2512,11 @@ async function VerNewsletterComToken() {
   }
   // ─────────────────────────────────────────────────────────
 
-  // Pré-carrega config pública (cache para uso posterior)
-  await _getConfigPublica();
+  mostrarLoading(true); // inicia o contador de conexão lenta
+  definirEtapa('Verificando seu acesso…');
+
+  // Pré-carrega config pública em segundo plano (não bloqueia a abertura)
+  _getConfigPublica();
 
   // ── Detecta ativação de sessão pós-pagamento (?ativar=TOKEN&uid=UID) ────
   const _ativarToken = params.get('ativar');
@@ -2621,6 +2642,7 @@ async function VerNewsletterComToken() {
     }
 
     // 6. Buscar newsletter
+    definirEtapa('Carregando a edição…');
     let newsletter;
     const idEdicao = (!assinaturaId && leadEnvioNid) || d_nid;
     if (idEdicao) {
@@ -2642,6 +2664,8 @@ async function VerNewsletterComToken() {
     // ── Salva newsletter em variável global (para o chat) ──
     const nid = newsletter.id;
     window._newsletterAtual = newsletter;
+
+    definirEtapa('Preparando o conteúdo…');
 
     // 7. Buscar destinatário
     let destinatario = null;
