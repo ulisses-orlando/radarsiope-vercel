@@ -33,7 +33,9 @@ Tom híbrido: formal em pontos críticos (LGPD, certificados), amigável no rest
   // ========================================================================
   // PÚBLICO
   // ========================================================================
-  async function verificarConviteAcademia() {
+  async function verificarConviteAcademia(opcao) {
+    // O evento radarUserReady também passa um argumento; só o `true` do menu força a abertura
+    const forcar = opcao === true;
     if (_verificadoEstaSessao || _modalAberto) return;
     _verificadoEstaSessao = true;
 
@@ -66,12 +68,12 @@ Tom híbrido: formal em pontos críticos (LGPD, certificados), amigável no rest
         .collection('usuarios').doc(user.uid).get();
       const academia = userSnap.data()?.academia || {};
 
-      if (academia.status === 'membro' || academia.status === 'recusado') {
+      if (academia.status === 'membro' || (academia.status === 'recusado' && !forcar)) {
         return;
       }
 
       // 3. Verificar cooldown
-      if (academia.convite_ultima_exibicao) {
+      if (!forcar && academia.convite_ultima_exibicao) {
         const ultimaMs = _toMs(academia.convite_ultima_exibicao);
         const diasDesde = (Date.now() - ultimaMs) / (1000 * 60 * 60 * 24);
         if (diasDesde < _cooldownDias) {
@@ -80,7 +82,7 @@ Tom híbrido: formal em pontos críticos (LGPD, certificados), amigável no rest
       }
 
       // 4. Exibir modal com delay
-      setTimeout(() => _mostrarModalConvite(), _delayExibicaoSeg * 1000);
+      setTimeout(() => _mostrarModalConvite(), forcar ? 0 : _delayExibicaoSeg * 1000);
 
     } catch (e) {
       console.warn('[academiaConvite] Falha ao verificar convite:', e);
