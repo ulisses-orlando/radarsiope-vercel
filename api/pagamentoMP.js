@@ -41,6 +41,28 @@ function _assinaturaAtiva(status) {
   return STATUS_ASSINATURA_ATIVA.includes(status);
 }
 
+async function _temAssinaturaAtiva(uid) {
+  const q = await db.collection('usuarios').doc(uid).collection('assinaturas')
+    .where('status', 'in', STATUS_ASSINATURA_ATIVA).limit(1).get();
+  return !q.empty;
+}
+
+// Corrige o quiz pelo gabarito do banco; acertos e nota enviados pelo navegador são ignorados
+function _corrigirQuiz(perguntas, respostas) {
+  const dadas = new Map((Array.isArray(respostas) ? respostas : [])
+    .map((r) => [String(r?.pergunta_id), r?.resposta_selecionada]));
+  const detalhes = [];
+  perguntas.forEach((p, i) => {
+    const id = p.id || i;
+    if (!dadas.has(String(id))) return;
+    const selecionada = parseInt(dadas.get(String(id)), 10);
+    const correta = parseInt(p.correta, 10);
+    detalhes.push({ pergunta_id: id, resposta_selecionada: selecionada, resposta_correta: correta, acertou: selecionada === correta });
+  });
+  const acertos = detalhes.filter((d) => d.acertou).length;
+  return { detalhes, pontuacao: perguntas.length ? Math.round((acertos / perguntas.length) * 100) : 0 };
+}
+
 function _msDe(ts) {
   return ts?.toMillis?.() || 0;
 }
@@ -1657,6 +1679,9 @@ async function _handleAppReagir(req, res) {
   const nid = String(b.newsletterId || '').trim();
   const chave = String(b.chave || '');
   if (!nid || !_REACOES_VALIDAS.includes(chave)) return json(res, 400, { ok: false, message: 'Dados inválidos.' });
+  if (c.tipo === 'assinante' && !(await _temAssinaturaAtiva(c.uid))) {
+    return json(res, 403, { ok: false, message: 'Assinatura inativa.' });
+  }
   if (_leadForaDaEdicao(c, nid)) return json(res, 403, { ok: false, message: 'Este link não dá acesso a esta edição.' });
 
   const votante = _idVotante(c);
@@ -1694,6 +1719,9 @@ async function _handleAppFeedback(req, res) {
   const texto = String(b.texto || '').trim();
   if (!nid || !texto) return json(res, 400, { ok: false, message: 'Escreva seu feedback.' });
   if (texto.length > _FEEDBACK_MAX) return json(res, 400, { ok: false, message: `O feedback pode ter até ${_FEEDBACK_MAX} caracteres.` });
+  if (c.tipo === 'assinante' && !(await _temAssinaturaAtiva(c.uid))) {
+    return json(res, 403, { ok: false, message: 'Assinatura inativa.' });
+  }
   if (_leadForaDaEdicao(c, nid)) return json(res, 403, { ok: false, message: 'Este link não dá acesso a esta edição.' });
 
   const votante = _idVotante(c);
@@ -1747,7 +1775,7 @@ async function _handleAppToken(req, res) {
   let uidFirebase, claims;
   if (c.tipo === 'assinante') {
     uidFirebase = c.uid;
-    claims = { t: 'assinante', ...(c.assinaturaId ? { aid: c.assinaturaId } : {}) };
+    claims = { t: 'assinante', at: await _temAssinaturaAtiva(c.uid), ...(c.assinaturaId ? { aid: c.assinaturaId } : {}) };
   } else {
     // "ate" (epoch em segundos) permite às regras cortar o acesso quando o link vence.
     const fimMs = c.expiraEm ? new Date(c.expiraEm).getTime() : Date.now() + 24 * 60 * 60 * 1000;
@@ -2127,7 +2155,14 @@ async function _autorizarQuiz(req, res) {
   const c = await _identificarChamador({ body: cred, headers: req.headers }, res);
   if (!c) return false;
   const dados = (req.method === 'GET' ? req.query : req.body) || {};
-  if (c.tipo === 'assinante') { dados.uid = c.uid; return true; }
+  if (c.tipo === 'assinante') {
+    if (!(await _temAssinaturaAtiva(c.uid))) {
+      json(res, 403, { ok: false, message: 'Assinatura inativa.' });
+      return false;
+    }
+    dados.uid = c.uid;
+    return true;
+  }
   if (dados.quizzes_especiais_id || (dados.newsletter_id && dados.newsletter_id !== c.newsletterId)) {
     json(res, 403, { ok: false, message: 'Este link não dá acesso a este quiz.' });
     return false;
@@ -2259,12 +2294,16 @@ async function _handleQuizAbandonar(req, res) {
       return json(res, 200, { ok: true, message: 'Tentativa já finalizada.', ja_finalizada: true });
     }
 
-    const pontuacao = typeof pontuacao_parcial === 'number' ? Math.max(0, Math.min(100, pontuacao_parcial)) : 0;
+    const especial = !!data.quizzes_especiais_id;
+    const fonte = await db.collection(especial ? 'quizzes_especiais' : 'newsletters')
+      .doc(String(especial ? data.quizzes_especiais_id : data.newsletter_id)).get();
+    const cfg = especial ? fonte.data() : fonte.data()?.quiz;
+    const parcial = _corrigirQuiz(cfg?.perguntas || [], respostas_parciais);
     await ref.update({
       status: 'abandonada',
-      pontuacao,
+      pontuacao: parcial.pontuacao,
       aprovado: false,
-      detalhes: Array.isArray(respostas_parciais) ? respostas_parciais : [],
+      detalhes: parcial.detalhes,
       finalizado_em: admin.firestore.FieldValue.serverTimestamp(),
       abandono_motivo: 'usuario_fechou'
     });
@@ -2284,12 +2323,9 @@ async function _handleQuizAbandonar(req, res) {
 // ─── Persistir resultado do quiz ──────────────────────────────────────────
 async function _handleSalvarResultadoQuiz(req, res) {
   if (req.method !== 'POST') return json(res, 405, { ok: false, message: 'Método não permitido.' });
-  const { uid, newsletter_id, quizzes_especiais_id, pontuacao, aprovado, detalhes, tentativa_id } = req.body || {};
+  const { uid, newsletter_id, quizzes_especiais_id, tentativa_id } = req.body || {};
   if (!uid || (!newsletter_id && !quizzes_especiais_id) || (newsletter_id && quizzes_especiais_id)) {
     return json(res, 400, { ok: false, message: 'uid e exatamente um de newsletter_id/quizzes_especiais_id são obrigatórios.' });
-  }
-  if (typeof pontuacao !== 'number' || pontuacao < 0 || pontuacao > 100) {
-    return json(res, 400, { ok: false, message: 'pontuacao inválida.' });
   }
 
   const tipo = quizzes_especiais_id ? 'especial' : 'normal';
@@ -2310,6 +2346,11 @@ async function _handleSalvarResultadoQuiz(req, res) {
       tentativas_max = fonteData.quiz?.tentativas_max ?? 3;
     }
 
+    const quizCfg = (tipo === 'especial' ? fonteData : fonteData.quiz) || {};
+    if (!quizCfg.perguntas?.length) return json(res, 400, { ok: false, message: 'Quiz sem perguntas.' });
+    const { detalhes, pontuacao } = _corrigirQuiz(quizCfg.perguntas, req.body.detalhes);
+    const aprovado = pontuacao >= (quizCfg.pontuacao_minima || 70);
+
     const resultadosRef = db.collection('usuarios').doc(uid).collection('quiz_resultados');
 
     // ── NOVO: se veio tentativa_id, atualiza o doc existente (criado em quiz-iniciar)
@@ -2324,6 +2365,9 @@ async function _handleSalvarResultadoQuiz(req, res) {
       // Garante que a tentativa pertence a este quiz (segurança)
       if (data[resultField] !== idValue) {
         return json(res, 403, { ok: false, message: 'Tentativa não pertence a este quiz.' });
+      }
+      if (data.status !== 'em_andamento') {
+        return json(res, 409, { ok: false, message: 'Esta tentativa já foi encerrada.' });
       }
       await ref.update({
         status: 'finalizada',
