@@ -75,7 +75,13 @@ async function _incrementarContador(campo, delta = 1) {
  * Lê o badge a partir do doc contador (1 leitura).
  * Se o doc não existir, inicializa com zeros sem varrer dados.
  */
+function _escDrawer(v) {
+  return String(v ?? '').replace(/[&<>"']/g, c =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
 async function atualizarBadgeUsuarios() {
+  if (window.atualizarPendenciasUsuarios) return window.atualizarPendenciasUsuarios();
   const badge = document.getElementById('badge-usuarios');
   if (!badge) return;
   try {
@@ -194,18 +200,14 @@ async function recalcularContadores() {
           .select('*', { count: 'exact', head: true }).eq('status', 'Novo');
         leads_novos = n || 0;
 
-        // Mensagens via campo legado (leads.mensagem)
-        const { count: mLegado } = await window.supabase.from('leads')
+        // Mensagens do formulário de captura ainda sem resposta do admin.
+        // (leads_mensagens agora só guarda mensagens do admin para o lead: não entra na contagem)
+        const { count: mForm } = await window.supabase.from('leads')
           .select('*', { count: 'exact', head: true })
           .or('mensagem_respondida.is.null,mensagem_respondida.eq.false')
           .not('mensagem', 'is', null);
 
-        // Mensagens via nova tabela leads_mensagens (Fale Conosco)
-        const { count: mNovo } = await window.supabase.from('leads_mensagens')
-          .select('*', { count: 'exact', head: true })
-          .eq('respondido', false);
-
-        leads_mensagens = (mLegado || 0) + (mNovo || 0);
+        leads_mensagens = mForm || 0;
       }
     } catch (e) { console.warn('[recalcular] leads:', e.message); }
 
@@ -307,7 +309,7 @@ async function _renderResumo() {
       const c = _stColor(a.status);
       const assinId = doc.id;
       const userFeats = a.features_snapshot || {};
-      
+
       // Exibição visual das features ativas na assinatura
       const feats = featuresList
         .filter(f => (a.features_snapshot || {})[f.id])
@@ -373,12 +375,25 @@ async function _renderResumo() {
             " style="font-size:11px;padding:3px 10px;border-radius:6px;border:1px solid #cbd5e1;background:#fff;cursor:pointer;color:#0A3D62;font-weight:600">
               ⚙️ Editar features
             </button>
+            ${a.status === 'ativa' ? `
+            <button onclick="_gerarEnviarLinkProativo('${uid}','${assinId}',this)"
+              title="Reenvia o mesmo link de acesso por e-mail e avisa no app"
+              style="font-size:11px;padding:3px 10px;border-radius:6px;border:1px solid #0284c7;
+                     background:#e0f2fe;cursor:pointer;color:#0284c7;font-weight:600;margin-left:6px">
+              🔗 Reenviar link (e-mail e app)
+            </button>
+            <button onclick="_enviarLinkAcessoAdmin('${uid}',null,'${assinId}',true)"
+              title="O link atual deixa de funcionar e um novo é enviado por e-mail"
+              style="font-size:11px;padding:3px 10px;border-radius:6px;border:1px solid #7c3aed;
+                     background:#f5f3ff;cursor:pointer;color:#7c3aed;font-weight:600;margin-left:6px">
+              🔄 Revogar link e enviar novo
+            </button>` : ''}
             <div style="display:none;margin-top:8px" id="feat-panel-${assinId}">
               <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px">
                 ${featChecks}
               </div>
               <button onclick="_salvarFeatures('${uid}','${assinId}',this)" style="font-size:12px;padding:4px 14px;border-radius:6px;border:none;background:#0A3D62;color:#fff;cursor:pointer;font-weight:600">
-                💾 Salvar features
+                💾 Salvar features e enviar pro App
               </button>
               <span id="feat-status-${assinId}" style="font-size:11px;color:#64748b;margin-left:8px"></span>
             </div>
@@ -386,37 +401,110 @@ async function _renderResumo() {
         </div>`;
     }
 
+    // 🆕 GERAÇÃO DAS FEATURES DO USUÁRIO (ANTES do body.innerHTML)
+    const userFeatChecksUsuario = (() => {
+      const userFeatsNivelUsuario = _drawerDados.features || {};
+      return featuresList.map(f => {
+        const valor = userFeatsNivelUsuario[f.id];
+        if (f.tipo === 'number') {
+          const unidade = f.unidade ? ` ${f.unidade}` : '';
+          return `<div style="display:flex;align-items:center;gap:8px;font-size:12px;padding:4px 6px;border-radius:6px;background:#f8fafc;border:1px solid #e2e8f0">
+            <span style="font-weight:600">${f.icone} ${f.nome}</span>
+            <input type="number" data-feat="${f.id}" value="${Number(valor) || 0}" min="0" max="999" style="width:70px;padding:4px 6px;border:1px solid #cbd5e1;border-radius:4px;font-size:12px">${unidade ? `<span style="color:#64748b;font-size:11px">${unidade}</span>` : ''}
+          </div>`;
+        }
+        if (f.tipo === 'text') {
+          return `<div style="display:flex;flex-direction:column;gap:4px;font-size:12px;padding:4px 6px;border-radius:6px;background:#f8fafc;border:1px solid #e2e8f0">
+            <span style="font-weight:600">${f.icone} ${f.nome}</span>
+            <input type="text" data-feat="${f.id}" value="${(valor || '').toString().replace(/"/g, '&quot;')}" style="width:100%;padding:4px 6px;border:1px solid #cbd5e1;border-radius:4px;font-size:12px" placeholder="Digite o valor...">
+          </div>`;
+        }
+        const isChecked = !!valor;
+        const bg = isChecked ? '#e0f2fe' : '#f1f5f9';
+        const border = isChecked ? '#0284c740' : '#e2e8f0';
+        return `<label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;padding:4px 6px;border-radius:6px;background:${bg};border:1px solid ${border}">
+          <input type="checkbox" data-feat="${f.id}" ${isChecked ? 'checked' : ''} style="width:14px;height:14px;cursor:pointer">${f.icone} ${f.nome}
+        </label>`;
+      }).join('');
+    })();
+
+    // ✅ Agora sim: body.innerHTML pode usar userFeatChecksUsuario
     body.innerHTML = `
       <div class="drawer-secao">
         <div class="drawer-secao-titulo">👤 Dados do usuário</div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:13px">
-          <div><span style="color:#64748b;font-size:11px">Nome</span><br><strong>${d.nome || '—'}</strong></div>
-          <div><span style="color:#64748b;font-size:11px">E-mail</span><br><strong>${d.email || '—'}</strong></div>
-          <div><span style="color:#64748b;font-size:11px">Perfil</span><br><strong>${d.tipo_perfil || '—'}</strong></div>
+          <div><span style="color:#64748b;font-size:11px">Nome</span><br><strong>${_escDrawer(d.nome || '—')}</strong></div>
+          <div><span style="color:#64748b;font-size:11px">E-mail</span><br><strong>${_escDrawer(d.email || '—')}</strong></div>
+          <div><span style="color:#64748b;font-size:11px">Perfil</span><br><strong>${_escDrawer(d.tipo_perfil || '—')}</strong></div>
           <div><span style="color:#64748b;font-size:11px">Situação</span><br>${_stBadge(d.ativo ? 'ativo' : 'inativo')}</div>
-          <div><span style="color:#64748b;font-size:11px">UF / Município</span><br><strong>${d.cod_uf || '—'} / ${d.nome_municipio || '—'}</strong></div>
-          <div><span style="color:#64748b;font-size:11px">Telefone</span><br><strong>${d.telefone || '—'}</strong></div>
+          <div><span style="color:#64748b;font-size:11px">UF / Município</span><br><strong>${_escDrawer(d.cod_uf || '—')} / ${_escDrawer(d.nome_municipio || '—')}</strong></div>
+          <div><span style="color:#64748b;font-size:11px">Telefone</span><br><strong>${_escDrawer(d.telefone || '—')}</strong></div>
           <div><span style="color:#64748b;font-size:11px">Cadastro</span><br><strong>${_fmtData(d.data_cadastro)}</strong></div>
-          <div><span style="color:#64748b;font-size:11px">Pref. contato</span><br><strong>${d.preferencia_contato || '—'}</strong></div>
+          <div><span style="color:#64748b;font-size:11px">Pref. contato</span><br><strong>${_escDrawer(d.preferencia_contato || '—')}</strong></div>
         </div>
         <div style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap">
           <button class="btn-drawer-sm" onclick="abrirModalEditarUsuario('${uid}')">✏️ Editar</button>
           <button class="btn-drawer-sm" onclick="abrirModalEnvioManual('${uid}')">📧 Enviar e-mail</button>
         </div>
       </div>
+
+      🆕  <div class="drawer-secao">
+              <div class="drawer-secao-titulo">⚙️ Features do Usuário (Cortesia)</div>
+              <div style="font-size:11px;color:#64748b;margin-bottom:8px;padding:6px 8px;background:#fffbeb;border-left:3px solid #f59e0b;border-radius:4px;">
+                💡 Estas features são <strong>concessões administrativas</strong> (fallback). A fonte da verdade do plano contratado está nas features da assinatura abaixo.
+          </div>
+          <div id="feat-panel-usuario">
+          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px">${userFeatChecksUsuario}</div>
+          <div style="margin-bottom:8px">
+              <label style="font-size:11px;font-weight:700;color:#334155;display:block;margin-bottom:3px">
+                  📝 Motivo da alteração (opcional)
+              </label>
+              <input id="feat-motivo-usuario" type="text"
+                placeholder="Ex: Retenção - cliente insatisfeito / Cortesia 3 meses / Teste"
+                style="width:100%;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;box-sizing:border-box">
+          </div>
+          <button onclick="_salvarFeaturesUsuario('${uid}', this)" style="font-size:12px;padding:4px 14px;border-radius:6px;border:none;background:#0A3D62;color:#fff;cursor:pointer;font-weight:600">
+              💾 Salvar features e enviar pro App
+          </button>
+          <span id="feat-status-usuario" style="font-size:11px;color:#64748b;margin-left:8px"></span>
+        </div>
+      </div>
+
+   🆕 <div id="feat-cortesia-log-${uid}" class="drawer-secao" style="display:none">
+     <div class="drawer-secao-titulo">📜 Histórico de Cortesias</div>
+     <div id="feat-cortesia-log-body-${uid}">
+       <div class="drawer-loading">⏳ Carregando...</div>
+     </div>
+   </div>
+
       <div class="drawer-secao">
         <div class="drawer-secao-titulo">📑 Assinaturas</div>
         ${assinHtml}
       </div>`;
+    // ✅ Carrega histórico de cortesias (fire-and-forget, não bloqueia)
+    _carregarLogCortesia(uid);
   } catch (e) {
     body.innerHTML = `<p style="color:#ef4444">Erro: ${e.message}</p>`;
   }
 }
 
 // ─── SALVAR FEATURES DE ASSINATURA ───────────────────────────────────────────
+// ─── SALVAR FEATURES DE ASSINATURA ───────────────────────────────────────────
 async function _salvarFeatures(uid, assinId, btn) {
   const panel = document.getElementById(`feat-panel-${assinId}`);
   const status = document.getElementById(`feat-status-${assinId}`);
+
+  // ✅ CAPTURA AS FEATURES ANTES DE ALTERAR (para calcular diff depois)
+  let userFeatsAntes = {};
+  try {
+    const snapAntes = await db.collection('usuarios').doc(uid)
+      .collection('assinaturas').doc(assinId).get();
+    if (snapAntes.exists) {
+      userFeatsAntes = snapAntes.data().features_snapshot || {};
+    }
+  } catch (e) {
+    console.warn('[drawer] Erro ao ler features anteriores:', e.message);
+  }
 
   // Coleta valores de todos os inputs [data-feat], respeitando o tipo
   const inputs = panel.querySelectorAll('[data-feat]');
@@ -445,7 +533,13 @@ async function _salvarFeatures(uid, assinId, btn) {
       .collection('assinaturas').doc(assinId)
       .update({ features_snapshot: novasFeatures });
 
-    status.textContent = '✅ Salvo!';
+    // 🔔 Notifica assinante para sincronizar no app
+    const diff = Object.keys(novasFeatures).filter(k =>
+      JSON.stringify(novasFeatures[k]) !== JSON.stringify(userFeatsAntes[k])
+    );
+    await _notificarAssinanteSincronizacao(uid, diff);
+
+    status.textContent = '✅ Salvo! Notificação enviada ao assinante.';
     status.style.color = '#16a34a';
     setTimeout(() => { status.textContent = ''; }, 3000);
 
@@ -454,7 +548,7 @@ async function _salvarFeatures(uid, assinId, btn) {
     status.style.color = '#dc2626';
   } finally {
     btn.disabled = false;
-    btn.textContent = '💾 Salvar features';
+    btn.textContent = '💾 Salvar features e enviar pro App';
   }
 }
 
@@ -543,9 +637,109 @@ async function _renderPagamentos() {
   }
 }
 
+// ─── ENVIAR MENSAGEM DIRETA AO ASSINANTE ─────────────────────────────────────
+async function _enviarMensagemAdmin(uid, btn) {
+  const titulo = document.getElementById('rs-admmsg-titulo')?.value?.trim();
+  const corpo = document.getElementById('rs-admmsg-corpo')?.value?.trim();
+  const permite = document.getElementById('rs-admmsg-permite')?.checked || false;
+  const status = document.getElementById('rs-admmsg-status');
+
+  if (!titulo) { status.textContent = '⚠️ Informe um título.'; status.style.color = '#d97706'; return; }
+  if (!corpo) { status.textContent = '⚠️ Informe o corpo da mensagem.'; status.style.color = '#d97706'; return; }
+
+  const admin = JSON.parse(localStorage.getItem('usuarioLogado') || '{}');
+  btn.disabled = true; btn.textContent = '⏳ Enviando...'; status.textContent = '';
+
+  try {
+    await db.collection('usuarios').doc(uid).collection('solicitacoes').add({
+      tipo: 'mensagem_admin',
+      titulo,
+      descricao: corpo,
+      status: 'atendida',
+      permite_resposta: permite,
+      lida: false,
+      enviado_por: admin.nome || admin.email || 'Admin',
+      data_solicitacao: new Date().toISOString(),
+    });
+
+    status.textContent = '✅ Mensagem enviada!'; status.style.color = '#16a34a';
+    document.getElementById('rs-admmsg-titulo').value = '';
+    document.getElementById('rs-admmsg-corpo').value = '';
+    document.getElementById('rs-admmsg-chars').textContent = '0/500';
+
+    // Recarrega lista de mensagens enviadas
+    await _carregarMensagensAdmin(uid);
+    setTimeout(() => { status.textContent = ''; }, 3000);
+  } catch (e) {
+    status.textContent = '❌ Erro: ' + e.message; status.style.color = '#dc2626';
+  } finally {
+    btn.disabled = false; btn.textContent = '📨 Enviar mensagem';
+  }
+}
+window._enviarMensagemAdmin = _enviarMensagemAdmin;
+
+async function _carregarMensagensAdmin(uid) {
+  const wrap = document.getElementById('rs-admmsg-historico');
+  if (!wrap) return;
+  wrap.innerHTML = '<div style="color:#94a3b8;font-size:12px;padding:8px 0">⏳ Carregando...</div>';
+  try {
+    const snap = await db.collection('usuarios').doc(uid)
+      .collection('solicitacoes')
+      .where('tipo', '==', 'mensagem_admin')
+      .orderBy('data_solicitacao', 'desc')
+      .limit(10)
+      .get();
+
+    if (snap.empty) {
+      wrap.innerHTML = '<div style="color:#94a3b8;font-size:12px;padding:6px 0">Nenhuma mensagem enviada ainda.</div>';
+      return;
+    }
+
+    wrap.innerHTML = snap.docs.map(doc => {
+      const m = doc.data();
+      let dataStr = '—';
+      try { dataStr = new Date(m.data_solicitacao).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }); } catch (e) { }
+      const lidaLabel = m.lida
+        ? `<span style="color:#22c55e;font-size:10px;font-weight:700">✅ Lida</span>`
+        : `<span style="color:#f59e0b;font-size:10px;font-weight:700">👁 Não lida</span>`;
+      const respostaHtml = m.resposta_assinante
+        ? `<div style="margin-top:6px;padding:6px 8px;background:#eff6ff;border-left:3px solid #3b82f6;border-radius:0 4px 4px 0;font-size:11px;color:#1e40af">
+            <span style="font-weight:700;font-size:10px;display:block;margin-bottom:2px">💬 Resposta do assinante</span>
+            ${_escDrawer(m.resposta_assinante)}
+           </div>` : '';
+      return `
+        <div style="border:1px solid #e2e8f0;border-radius:6px;padding:8px 10px;margin-bottom:6px;background:#fff;font-size:12px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px">
+            <strong style="color:#0A3D62;font-size:12px">${_escDrawer(m.titulo || '—')}</strong>
+            <div style="display:flex;gap:6px;align-items:center">${lidaLabel}<span style="color:#94a3b8;font-size:10px">${dataStr}</span></div>
+          </div>
+          <div style="color:#475569;line-height:1.4">${_escDrawer(m.descricao)}</div>
+          <div style="margin-top:4px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            ${m.permite_resposta ? '<span style="font-size:10px;color:#0284c7;background:#e0f2fe;padding:1px 6px;border-radius:10px;font-weight:600">Permite resposta</span>' : '<span style="font-size:10px;color:#94a3b8">Sem resposta</span>'}
+          </div>
+          ${respostaHtml}
+        </div>`;
+    }).join('');
+  } catch (e) {
+    wrap.innerHTML = `<div style="color:#ef4444;font-size:12px">Erro: ${e.message}</div>`;
+  }
+}
+window._carregarMensagensAdmin = _carregarMensagensAdmin;
+
+function _toggleMensagemAdmin(uid) {
+  const painel = document.getElementById('rs-admmsg-painel');
+  const chevron = document.getElementById('rs-admmsg-chevron');
+  if (!painel) return;
+  const aberto = painel.style.display !== 'none';
+  painel.style.display = aberto ? 'none' : 'block';
+  if (chevron) chevron.textContent = aberto ? '▸' : '▾';
+  if (!aberto) _carregarMensagensAdmin(uid);
+}
+window._toggleMensagemAdmin = _toggleMensagemAdmin;
+
 // ─── ABA: SOLICITAÇÕES ───────────────────────────────────────────────────────
 async function _renderSolicitacoes() {
-  const body = document.getElementById('drawer-usuario-body'); 
+  const body = document.getElementById('drawer-usuario-body');
   const uid = _drawerUid;
   try {
     const snap = await db.collection('usuarios').doc(uid)
@@ -553,8 +747,59 @@ async function _renderSolicitacoes() {
       .orderBy('data_solicitacao', 'desc')
       .get();
 
-    // ✅ Remove botão "Enviar mensagem manual" conforme solicitado
-    let html = '';
+    // Bloco "Enviar mensagem direta" — expansível, no topo da aba
+    let html = `
+      <div style="border:1px solid #bfdbfe;border-radius:8px;background:#eff6ff;margin-bottom:12px;overflow:hidden">
+        <button onclick="_toggleMensagemAdmin('${uid}')"
+          style="width:100%;display:flex;justify-content:space-between;align-items:center;
+                 padding:10px 12px;background:transparent;border:none;cursor:pointer;
+                 font-size:13px;font-weight:700;color:#1e40af;text-align:left">
+          <span>📣 Enviar mensagem ao assinante</span>
+          <span id="rs-admmsg-chevron" style="font-size:12px;color:#3b82f6">▸</span>
+        </button>
+        <div id="rs-admmsg-painel" style="display:none;padding:0 12px 12px">
+          <div style="display:flex;flex-direction:column;gap:8px">
+            <div>
+              <label style="font-size:11px;font-weight:700;color:#1e40af;display:block;margin-bottom:3px">Título</label>
+              <input id="rs-admmsg-titulo" type="text" maxlength="80"
+                placeholder="Ex: Atualização sobre seu acesso"
+                style="width:100%;padding:7px 9px;border:1px solid #bfdbfe;border-radius:6px;
+                       font-size:12px;box-sizing:border-box;background:#fff;color:#0f172a">
+            </div>
+            <div>
+              <label style="font-size:11px;font-weight:700;color:#1e40af;display:block;margin-bottom:3px">Mensagem</label>
+              <textarea id="rs-admmsg-corpo" maxlength="500"
+                placeholder="Escreva a mensagem para o assinante…"
+                oninput="document.getElementById('rs-admmsg-chars').textContent=this.value.length+'/500'"
+                style="width:100%;min-height:80px;padding:7px 9px;border:1px solid #bfdbfe;border-radius:6px;
+                       font-size:12px;resize:vertical;box-sizing:border-box;background:#fff;color:#0f172a;
+                       font-family:inherit"></textarea>
+              <div id="rs-admmsg-chars" style="font-size:10px;color:#94a3b8;text-align:right">0/500</div>
+            </div>
+            <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#1e40af;cursor:pointer">
+              <input id="rs-admmsg-permite" type="checkbox"
+                style="width:14px;height:14px;cursor:pointer;accent-color:#3b82f6">
+              Permitir que o assinante responda esta mensagem
+            </label>
+            <div style="display:flex;align-items:center;gap:10px">
+              <button onclick="_enviarMensagemAdmin('${uid}', this)"
+                style="padding:7px 16px;background:#1d4ed8;color:#fff;border:none;border-radius:6px;
+                       font-size:12px;font-weight:700;cursor:pointer">
+                📨 Enviar mensagem
+              </button>
+              <span id="rs-admmsg-status" style="font-size:11px"></span>
+            </div>
+          </div>
+
+          <div style="margin-top:12px;padding-top:10px;border-top:1px solid #bfdbfe">
+            <div style="font-size:11px;font-weight:700;color:#1e40af;text-transform:uppercase;
+                        letter-spacing:0.5px;margin-bottom:6px">Mensagens enviadas</div>
+            <div id="rs-admmsg-historico">
+              <div style="color:#94a3b8;font-size:12px">Expanda para carregar.</div>
+            </div>
+          </div>
+        </div>
+      </div>`;
 
     if (snap.empty) {
       body.innerHTML = html + '<p style="color:#94a3b8;font-size:13px">Nenhuma solicitação.</p>';
@@ -566,13 +811,13 @@ async function _renderSolicitacoes() {
     snap.forEach(doc => {
       const s = doc.data();
       const status = (s.status || 'pendente').toLowerCase();
-      
-      // ✅ FILTRO 1: Ignorar completamente solicitações do tipo "sugestao_tema"
-      if (s.tipo === 'sugestao_tema') return;
+
+      // ✅ FILTRO 1: Ignorar completamente sugestões de tema e mensagens admin (têm bloco próprio)
+      if (s.tipo === 'sugestao_tema' || s.tipo === 'mensagem_admin') return;
 
       // ✅ FILTRO 2: Contar pendentes apenas para tipos permitidos
-      const tiposPermitidos = ['mensagem', 'cancelamento'];
-      if (!tiposPermitidos.includes(s.tipo)) return;
+      //const tiposPermitidos = ['mensagem', 'cancelamento','treinamento'];
+      //if (!tiposPermitidos.includes(s.tipo)) return;
 
       if (status === 'aberta' || status === 'pendente' || status === 'cancelamento_pendente_multa') {
         pendentes++;
@@ -586,12 +831,27 @@ async function _renderSolicitacoes() {
       // ✅ FILTRO 3: Botões de ação apenas para tipos permitidos
       let acoes = '';
 
+      // ✅ Resposta exibida quando status for "atendida"
+      let respostaHtml = '';
+      if (status === 'atendida' && s.resposta) {
+        respostaHtml = `
+          <div style="margin-top:8px;padding:8px 10px;background:#f0fdf4;
+            border-left:3px solid #22c55e;border-radius:0 6px 6px 0">
+            <div style="font-size:10px;font-weight:700;color:#16a34a;
+              text-transform:uppercase;letter-spacing:0.5px;margin-bottom:4px">
+              ✅ Resposta da equipe · ${_fmtHora(s.data_resposta)}
+            </div>
+            <div style="font-size:12px;color:#334155;line-height:1.4;white-space:pre-wrap">
+              ${_escDrawer(s.resposta)}
+            </div>
+          </div>`;
+      }
+
       // Botões para "mensagem" (com botão Responder)
-      if (s.tipo === 'mensagem' && (status === 'aberta' || status === 'pendente')) {
+      //if (s.tipo === 'mensagem' && (status === 'aberta' || status === 'pendente')) {
+      if (status === 'aberta' || status === 'pendente') {
         acoes = `
           <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
-            <button class="btn-drawer-sm btn-verde" onclick="_drawerResponderSolicitacao('${uid}','${doc.id}','atendida')">✅ Atendida</button>
-            <button class="btn-drawer-sm btn-vermelho" onclick="_drawerResponderSolicitacao('${uid}','${doc.id}','cancelada')">❌ Cancelar</button>
             <button class="btn-drawer-sm" onclick="_drawerResponderSolicitacao('${uid}','${doc.id}','atendida')">✍️ Responder</button>
           </div>`;
       }
@@ -605,13 +865,13 @@ async function _renderSolicitacoes() {
               <div style="display:grid;grid-template-columns:auto 1fr;gap:4px 8px;color:#475569;line-height:1.5">
                 <span>📅 Meses usados:</span><strong>${calculo.meses_usados || '—'}</strong>
                 <span>🔒 Fidelização até:</span><strong>${calculo.data_fim_fidelizacao ? new Date(calculo.data_fim_fidelizacao).toLocaleDateString('pt-BR') : 'Não se aplica'}</strong>
-                <span>💰 Desconto/mês:</span><strong>${calculo.desconto_mensal ? calculo.desconto_mensal.toLocaleString('pt-BR',{style:'currency',currency:'BRL'}) : 'R$ 0,00'}</strong>
-                <span>🧾 Valor do ajuste:</span><strong style="color:${valorMulta > 0 ? '#b45309' : '#16a34a'};font-size:13px">${valorMulta.toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}</strong>
+                <span>💰 Desconto/mês:</span><strong>${calculo.desconto_mensal ? calculo.desconto_mensal.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }) : 'R$ 0,00'}</strong>
+                <span>🧾 Valor do ajuste:</span><strong style="color:${valorMulta > 0 ? '#b45309' : '#16a34a'};font-size:13px">${valorMulta.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</strong>
               </div>
-              ${valorMulta > 0 
-                ? `<button class="btn-drawer-sm" style="background:#2563eb;color:#fff;border:none;margin-top:8px;width:100%" onclick="_gerarLinkMulta('${uid}','${doc.id}',${valorMulta})">🔗 Gerar Link de Multa (MP)</button>`
-                : `<button class="btn-drawer-sm btn-verde" style="margin-top:8px;width:100%" onclick="_confirmarEncerramentoDireto('${uid}','${doc.id}')">✅ Confirmar Encerramento (Isento)</button>`
-              }
+              ${valorMulta > 0
+              ? `<button class="btn-drawer-sm" style="background:#2563eb;color:#fff;border:none;margin-top:8px;width:100%" onclick="_gerarLinkMulta('${uid}','${doc.id}',${valorMulta})">🔗 Gerar Link de Multa (MP)</button>`
+              : `<button class="btn-drawer-sm btn-verde" style="margin-top:8px;width:100%" onclick="_confirmarEncerramentoDireto('${uid}','${doc.id}')">✅ Confirmar Encerramento (Isento)</button>`
+            }
             </div>`;
         } else if (status === 'cancelamento_pendente_multa' && s.mp_link_multa) {
           acoes = `
@@ -624,18 +884,50 @@ async function _renderSolicitacoes() {
         }
       }
 
+      // ── Botões exclusivos para SOLICITAR LINK DE ACESSO ──────────────────
+      const isLinkAcesso = s.tipo === 'solicitar_link_acesso';
+      if (isLinkAcesso) {
+        const assinaturaId = String(s.assinaturaId || '').replace(/[^\w-]/g, '');
+
+        if (status === 'aberta' || status === 'pendente') {
+          acoes = `
+            <div style="margin-top:8px;padding:10px;background:#fffbeb;border:1px solid #fde68a;
+              border-radius:6px;font-size:12px">
+              <div style="font-weight:600;margin-bottom:8px;color:#92400e">
+                🔗 Solicitação de Link de Acesso
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                <button class="btn-drawer-sm btn-verde"
+                  onclick="_enviarLinkAcessoAdmin('${uid}','${doc.id}','${assinaturaId}',false)"
+                  title="Reenvia o mesmo link de acesso por e-mail.">
+                  🔗 Reenviar link
+                </button>
+                <button class="btn-drawer-sm"
+                  style="background:#7c3aed;color:#fff;border:none"
+                  onclick="_enviarLinkAcessoAdmin('${uid}','${doc.id}','${assinaturaId}',true)"
+                  title="O link atual deixa de funcionar e um novo é enviado por e-mail.">
+                  🔄 Revogar e enviar novo
+                </button>
+              </div>
+            </div>`;
+        } else if (status === 'atendida') {
+          acoes = `<div style="margin-top:6px;font-size:12px;color:#22c55e">✅ Link enviado por e-mail.</div>`;
+        }
+      }
+
       // Renderização do card da solicitação
       html += `
         <div id="sol-card-${doc.id}" style="border-left:4px solid ${c};border-radius:8px;background:#f8fafc;padding:10px 12px;margin-bottom:10px">
           <div style="display:flex;justify-content:space-between;align-items:flex-start">
             <div style="min-width:0;flex:1">
-              <div style="font-weight:700;font-size:13px">${s.tipo === 'mensagem' ? '💬 Mensagem' : '⛔ Cancelamento'}</div>
-              <div style="font-size:12px;color:#64748b;margin-top:2px">${s.descricao || s.texto || '—'}</div>
+              <div style="font-weight:700;font-size:13px">${_escDrawer(s.tipo || '—')}</div>
+              <div style="font-size:12px;color:#64748b;margin-top:2px">${_escDrawer(s.descricao || s.texto || '—')}</div>
               <div style="font-size:11px;color:#94a3b8;margin-top:4px">📅 ${_fmtHora(s.data_solicitacao)}</div>
             </div>
             <div style="margin-left:8px;flex-shrink:0">${_stBadge(status)}</div>
           </div>
           ${acoes}
+          ${respostaHtml}  
         </div>`;
     });
 
@@ -655,13 +947,13 @@ async function _renderSolicitacoes() {
 async function _abrirModalGerarLinkMulta(uid, solId, valorReais) {
   const valor = Number(valorReais) || 0;
   const mensagem = `Gerar link de cobrança de ${valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} para o assinante?`;
-  
+
   if (!confirm(mensagem)) return;
 
   const btn = event.target;
-  btn.disabled = true; 
+  btn.disabled = true;
   btn.textContent = '⏳ Gerando...';
-  
+
   try {
     const resp = await fetch('/api/pagamentoMP?acao=gerar-cobranca-cancelamento', {
       method: 'POST',
@@ -672,7 +964,7 @@ async function _abrirModalGerarLinkMulta(uid, solId, valorReais) {
     if (!data.ok) throw new Error(data.message || 'Erro ao gerar link');
 
     await db.collection('usuarios').doc(uid).collection('solicitacoes').doc(solId)
-      .update({ 
+      .update({
         status: 'cancelamento_pendente_multa',
         mp_link_multa: data.link,
         mp_preference_multa: data.preferenceId,
@@ -730,7 +1022,7 @@ async function _confirmarEncerramentoCancelamento(uid, solId) {
   if (!confirm('Confirmar o encerramento definitivo da assinatura? Esta ação não pode ser desfeita.')) return;
   try {
     // Busca assinatura ativa
-    const assSnap = await db.collection('usuarios').doc(uid).collection('assinaturas').where('status', 'in', ['ativa','aprovada','cancelamento_pendente_multa','multa_pago']).limit(1).get();
+    const assSnap = await db.collection('usuarios').doc(uid).collection('assinaturas').where('status', 'in', ['ativa', 'aprovada', 'cancelamento_pendente_multa', 'multa_pago']).limit(1).get();
     if (assSnap.empty) throw new Error('Assinatura não encontrada.');
     const assinId = assSnap.docs[0].id;
 
@@ -829,9 +1121,9 @@ async function _salvarResposta(uid, solId, solSnap, novoStatus, resposta) {
       const userSnap = await db.collection('usuarios').doc(uid).get();
       const playerId = userSnap.data()?.onesignal_player_id;
       if (playerId) {
-        await fetch('/api/push', {
+        await adminFetch('/api/push', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-admin-token': window._adminToken || '' },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             acao: 'resposta-mensagem',
             playerId,
@@ -1007,15 +1299,15 @@ async function _renderInteracoes() {
       h += `
         <div style="border-bottom:1px dashed #e2e8f0;padding:8px 0">
           <div style="display:flex;justify-content:space-between;align-items:center">
-            <span style="font-size:12px;font-weight:700">${i.tipo || '—'}</span>
+            <span style="font-size:12px;font-weight:700">${_escDrawer(i.tipo || '—')}</span>
             <span style="font-size:11px;color:#94a3b8">${_fmtHora(i.data)}</span>
           </div>
           <div style="font-size:12px;margin-top:3px">
             ${_stBadge(i.resultado || '—')}
-            ${i.responsavel ? `<span style="font-size:11px;color:#94a3b8;margin-left:6px">por ${i.responsavel}</span>` : ''}
+            ${i.responsavel ? `<span style="font-size:11px;color:#94a3b8;margin-left:6px">por ${_escDrawer(i.responsavel)}</span>` : ''}
           </div>
           ${i.nota ? `<div style="font-size:12px;color:#64748b;margin-top:4px;
-            background:#f1f5f9;border-radius:4px;padding:4px 8px">${i.nota}</div>` : ''}
+            background:#f1f5f9;border-radius:4px;padding:4px 8px">${_escDrawer(i.nota)}</div>` : ''}
         </div>`;
     });
     hist.innerHTML = h + '</div>';
@@ -1047,7 +1339,7 @@ async function _salvarInteracaoUsuario(uid) {
 // ou revogar todas de uma vez. Substitui o modelo antigo de envios/expiração.
 async function _renderAcesso() {
   const body = document.getElementById('drawer-usuario-body');
-  const uid  = _drawerUid;
+  const uid = _drawerUid;
 
   try {
     // ── Assinatura ativa ──────────────────────────────────────────────────────
@@ -1056,7 +1348,7 @@ async function _renderAcesso() {
 
     let assinaturaHtml = '';
     for (const assinDoc of assinSnap.docs) {
-      const a  = assinDoc.data();
+      const a = assinDoc.data();
       const st = a.status || '—';
       const corStatus = {
         ativa: '#22c55e', ativo: '#22c55e',
@@ -1095,13 +1387,13 @@ async function _renderAcesso() {
       sessoesHtml = '<p style="color:#94a3b8;font-size:12px;padding:8px 0">Nenhuma sessão ativa.</p>';
     } else {
       for (const sessDoc of sessoesSnap.docs) {
-        const s        = sessDoc.data();
-        const sessId   = sessDoc.id;
-        const criado   = _fmtData(s.criado_em);
-        const ultimo   = _fmtData(s.ultimo_acesso);
-        const origem   = s.origem === 'link_edicao' ? '🔗 Link de edição'
-                       : s.origem === 'ativar_sessao' ? '📧 Link de ativação'
-                       : '📱 App';
+        const s = sessDoc.data();
+        const sessId = sessDoc.id;
+        const criado = _fmtData(s.criado_em);
+        const ultimo = _fmtData(s.ultimo_acesso);
+        const origem = s.origem === 'link_edicao' ? '🔗 Link de edição'
+          : s.origem === 'ativar_sessao' ? '📧 Link de ativação'
+            : '📱 App';
         const suspeito = s.compartilhamento_suspeito
           ? '<span style="background:#fee2e2;color:#ef4444;border-radius:20px;padding:1px 7px;font-size:10px;margin-left:4px">⚠️ Suspeito</span>'
           : '';
@@ -1118,10 +1410,10 @@ async function _renderAcesso() {
                 Criada: ${criado} · Último acesso: ${ultimo}
               </div>
               ${s.acessos_ua_distintos > 0
-                ? `<div style="font-size:10px;color:#f59e0b;margin-top:1px">
+            ? `<div style="font-size:10px;color:#f59e0b;margin-top:1px">
                      UAs distintos: ${s.acessos_ua_distintos}
                    </div>`
-                : ''}
+            : ''}
             </div>
             <button class="btn-drawer-sm btn-vermelho"
               onclick="_revogarSessao('${sessId}')"
@@ -1167,9 +1459,9 @@ async function _revogarSessao(sessaoId) {
     await db.collection('usuarios').doc(uid)
       .collection('sessoes').doc(sessaoId)
       .update({
-        ativo:             false,
+        ativo: false,
         desativado_motivo: 'revogado_admin',
-        desativado_em:     firebase.firestore.FieldValue.serverTimestamp(),
+        desativado_em: firebase.firestore.FieldValue.serverTimestamp(),
       });
     mostrarMensagem('✅ Sessão revogada.');
     _renderAcesso();
@@ -1186,15 +1478,115 @@ async function _revogarTodasSessoes() {
     if (snap.empty) { mostrarMensagem('Nenhuma sessão ativa.'); return; }
     const batch = db.batch();
     snap.docs.forEach(doc => batch.update(doc.ref, {
-      ativo:             false,
+      ativo: false,
       desativado_motivo: 'revogado_admin',
-      desativado_em:     firebase.firestore.FieldValue.serverTimestamp(),
+      desativado_em: firebase.firestore.FieldValue.serverTimestamp(),
     }));
     await batch.commit();
     mostrarMensagem(`✅ ${snap.size} sessão(ões) revogada(s).`);
     _renderAcesso();
   } catch (e) { mostrarMensagem('Erro: ' + e.message); }
 }
+
+// ─── Admin: Enviar link de acesso por e-mail ──────────────────────────────────
+// Reenvia o link pessoal do assinante (o mesmo link) ou, com `revogar = true`, troca o link:
+// o antigo deixa de funcionar (as sessões já abertas continuam). O link NÃO volta para a tela.
+// Retorna true em caso de sucesso, ou false em caso de erro/cancelamento.
+async function _enviarLinkAcessoAdmin(uid, solId, assinaturaId, revogar) {
+  const acao = revogar
+    ? 'Revogar o link atual e enviar um novo link'
+    : 'Reenviar o link de acesso';
+  const aviso = revogar
+    ? 'O link antigo deixará de funcionar. As sessões já abertas continuam ativas.'
+    : 'O e-mail com o link de acesso será enviado ao assinante.';
+
+  if (!confirm(`${acao}?\n\n${aviso}`)) return false;
+
+  // Desabilita os botões do card de solicitação (apenas se veio de um card existente)
+  const card = solId ? document.getElementById(`sol-card-${solId}`) : null;
+  const btns = card?.querySelectorAll('button');
+  btns?.forEach(b => { b.disabled = true; });
+
+  try {
+    const resp = await adminFetch('/api/pagamentoMP?acao=admin-enviar-link-acesso', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uid, solId, assinaturaId, revogar }),
+    });
+
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || !data.ok) throw new Error(data.message || 'Erro ao processar.');
+    if (data.enviado === false) {
+      throw new Error(data.revogado
+        ? 'O link anterior foi revogado, mas o e-mail não foi enviado. Use "Reenviar link".'
+        : 'Não foi possível enviar o e-mail. Tente novamente.');
+    }
+
+    // Atualiza a solicitação como atendida (apenas quando veio de uma solicitação)
+    if (solId) {
+      await db.collection('usuarios').doc(uid).collection('solicitacoes').doc(solId).update({
+        status: 'atendida',
+        resposta: revogar
+          ? 'Link anterior revogado e novo link de acesso enviado por e-mail pelo administrador.'
+          : 'Link de acesso reenviado por e-mail pelo administrador.',
+        data_resposta: new Date().toISOString(),
+        atualizadoEm: new Date().toISOString(),
+      });
+      await _incrementarContador('solicitacoes', -1);
+      await atualizarBadgeUsuarios();
+      _ativarDrawerTab('solicitacoes');
+    }
+
+    mostrarMensagem(revogar
+      ? '✅ Link revogado e novo link enviado por e-mail!'
+      : '✅ Link reenviado por e-mail com sucesso!');
+
+    return true;
+
+  } catch (err) {
+    mostrarMensagem('❌ Erro: ' + err.message);
+    btns?.forEach(b => { b.disabled = false; });
+    return false;
+  }
+}
+
+// ─── Admin: Reenviar link proativamente (aba Resumo) ─────────────────────────
+// Reenvia o link por e-mail E avisa no app do assinante (mensagem_admin).
+// A mensagem do app NÃO leva o link: ele só trafega pelo e-mail cadastrado.
+async function _gerarEnviarLinkProativo(uid, assinaturaId, btnEl) {
+  if (btnEl) { btnEl.disabled = true; btnEl.textContent = '⏳ Enviando...'; }
+
+  try {
+    // 1. Reenvia por e-mail (reutiliza função existente, solId = null)
+    const ok = await _enviarLinkAcessoAdmin(uid, null, assinaturaId, false);
+    if (!ok) {
+      // Usuário cancelou no confirm ou ocorreu erro (já exibido por _enviarLinkAcessoAdmin)
+      return;
+    }
+
+    // 2. Avisa também via mensagem_admin no app
+    const admin = JSON.parse(localStorage.getItem('usuarioLogado') || '{}');
+    await db.collection('usuarios').doc(uid).collection('solicitacoes').add({
+      tipo: 'mensagem_admin',
+      titulo: '🔗 Enviamos seu link de acesso por e-mail',
+      descricao: 'Reenviamos o link de acesso ao Radar SIOPE para o e-mail da sua assinatura. Confira também a caixa de spam.\n\nO link é pessoal: não o compartilhe com outras pessoas.',
+      status: 'atendida',
+      permite_resposta: false,
+      lida: false,
+      enviado_por: admin.nome || admin.email || 'Admin',
+      data_solicitacao: new Date().toISOString(),
+    });
+
+    mostrarMensagem('✅ Link enviado por e-mail e aviso enviado no app!');
+
+  } catch (err) {
+    mostrarMensagem('❌ Erro: ' + err.message);
+  } finally {
+    if (btnEl) { btnEl.disabled = false; btnEl.textContent = '🔗 Reenviar link (e-mail e app)'; }
+  }
+}
+
+window._gerarEnviarLinkProativo = _gerarEnviarLinkProativo;
 
 // ─── Reset de feedback por envio ─────────────────────────────────────────────
 async function _resetarFeedbackEnvio(assinId, envioId) {
@@ -1210,11 +1602,11 @@ async function _resetarFeedbackEnvio(assinId, envioId) {
 }
 
 async function _gerarLinkMulta(uid, solId, valor) {
-const mensagem = `Gerar link de cobrança de ${valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} para o assinante?`;
+  const mensagem = `Gerar link de cobrança de ${valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} para o assinante?`;
 
-if (!confirm(mensagem)) return;
+  if (!confirm(mensagem)) return;
 
-try {
+  try {
     const resp = await fetch('/api/pagamentoMP?acao=gerar-cobranca-cancelamento', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ uid, solicitacaoId: solId, valorReais: valor })
@@ -1240,7 +1632,7 @@ async function _confirmarEncerramentoFinal(uid, solId) {
 
 async function _executarEncerramento(uid, solId, motivo) {
   try {
-    const assSnap = await db.collection('usuarios').doc(uid).collection('assinaturas').where('status', 'in', ['ativa','aprovada','cancelamento_pendente_multa','multa_pago']).limit(1).get();
+    const assSnap = await db.collection('usuarios').doc(uid).collection('assinaturas').where('status', 'in', ['ativa', 'aprovada', 'cancelamento_pendente_multa', 'multa_pago']).limit(1).get();
     if (assSnap.empty) throw new Error('Assinatura ativa não encontrada.');
     const assinId = assSnap.docs[0].id;
 
@@ -1254,6 +1646,186 @@ async function _executarEncerramento(uid, solId, motivo) {
     _ativarDrawerTab('solicitacoes');
     atualizarBadgeUsuarios();
   } catch (e) { mostrarMensagem('❌ Erro: ' + e.message); }
+}
+
+// ─── SALVAR FEATURES DO USUÁRIO (nível documento principal) ───────────────────
+async function _salvarFeaturesUsuario(uid, btn) {
+  const panel = document.getElementById('feat-panel-usuario');
+  const status = document.getElementById('feat-status-usuario');
+  const inputs = panel.querySelectorAll('[data-feat]');
+  const novasFeatures = {};
+
+  inputs.forEach(input => {
+    const featId = input.dataset.feat;
+    const tipo = input.type;
+    if (tipo === 'checkbox') novasFeatures[featId] = input.checked;
+    else if (tipo === 'number') {
+      const val = Number(input.value);
+      novasFeatures[featId] = isNaN(val) ? 0 : val;
+    } else if (tipo === 'text') {
+      novasFeatures[featId] = input.value.trim();
+    }
+  });
+
+  // ✅ Captura motivo (cortesia comercial)
+  const motivoInput = document.getElementById('feat-motivo-usuario');
+  const motivo = motivoInput?.value?.trim() || '';
+  if (motivoInput) motivoInput.value = ''; // limpa para próxima edição
+
+  btn.disabled = true; btn.textContent = '⏳ Salvando...'; status.textContent = '';
+  try {
+    // 1. Lê features atuais para calcular diff
+    const userDoc = await db.collection('usuarios').doc(uid).get();
+    const featuresAnteriores = userDoc.data()?.features || {};
+
+    // 2. Calcula diff (o que realmente mudou)
+    const todasChaves = new Set([
+      ...Object.keys(featuresAnteriores),
+      ...Object.keys(novasFeatures)
+    ]);
+    const diff = [];
+    todasChaves.forEach(k => {
+      const antes = featuresAnteriores[k];
+      const depois = novasFeatures[k];
+      if (JSON.stringify(antes) !== JSON.stringify(depois)) {
+        diff.push(k);
+      }
+    });
+
+    // 3. Admin responsável
+    const admin = JSON.parse(localStorage.getItem('usuarioLogado') || '{}');
+    const adminIdentificador = admin.nome || admin.email || 'Admin';
+
+    // 4. Monta entrada de log (apenas se houve alteração real)
+    const logEntry = {
+      alterado_em: Date.now(),
+      alterado_por: adminIdentificador,
+      motivo: motivo || null,
+      features_anteriores: featuresAnteriores,
+      features_novas: novasFeatures,
+      diff: diff,
+    };
+
+    // 5. Salva features + log (array limitado a 20 entradas mais recentes)
+    const userRef = db.collection('usuarios').doc(uid);
+    await userRef.update({ features: novasFeatures });
+
+    // Adiciona entrada ao log de cortesia
+    await userRef.set({
+      features_cortesia_log: firebase.firestore.FieldValue.arrayUnion(logEntry)
+    }, { merge: true });
+
+    // 6. Trunca log para 20 entradas (evita doc muito grande)
+    try {
+      const docAtual = await userRef.get();
+      const log = docAtual.data()?.features_cortesia_log || [];
+      if (log.length > 20) {
+        await userRef.update({
+          features_cortesia_log: log.slice(-20)
+        });
+      }
+    } catch (e) { /* não fatal */ }
+
+    // 🔔 Notifica assinante para sincronizar no app
+    await _notificarAssinanteSincronizacao(uid, diff);
+
+    // Atualiza cache local
+    _drawerDados.features = novasFeatures;
+    status.textContent = '✅ Salvo! Notificação enviada ao assinante.';
+    status.style.color = '#16a34a';
+    setTimeout(() => { status.textContent = ''; }, 3000);
+
+    // Recarrega o histórico de cortesias (se a seção existir)
+    _carregarLogCortesia(uid);
+  } catch (e) {
+    status.textContent = '❌ Erro: ' + e.message; status.style.color = '#dc2626';
+  } finally {
+    btn.disabled = false; btn.textContent = '💾 Salvar features e enviar pro App';
+  }
+}
+
+// ─── Carregar histórico de cortesias do usuário ─────────────────────────────
+async function _carregarLogCortesia(uid) {
+  const wrap = document.getElementById(`feat-cortesia-log-${uid}`);
+  const body = document.getElementById(`feat-cortesia-log-body-${uid}`);
+  if (!wrap || !body) return;
+
+  try {
+    const doc = await db.collection('usuarios').doc(uid).get();
+    const log = doc.data()?.features_cortesia_log || [];
+
+    if (!log.length) {
+      wrap.style.display = 'none';
+      return;
+    }
+
+    wrap.style.display = 'block';
+    // Ordena do mais recente para o mais antigo
+    const logOrdenado = [...log].sort((a, b) => {
+      const ta = typeof a.alterado_em === 'number'
+        ? a.alterado_em
+        : (a.alterado_em?.toMillis?.() || a.alterado_em?.seconds * 1000 || 0);
+      const tb = typeof b.alterado_em === 'number'
+        ? b.alterado_em
+        : (b.alterado_em?.toMillis?.() || b.alterado_em?.seconds * 1000 || 0);
+      return tb - ta;
+    });
+
+    body.innerHTML = logOrdenado.map(entry => {
+      let dataStr;
+      if (typeof entry.alterado_em === 'number') {
+        dataStr = new Date(entry.alterado_em).toLocaleString('pt-BR');
+      } else if (entry.alterado_em?.toDate) {
+        dataStr = entry.alterado_em.toDate().toLocaleString('pt-BR');
+      } else {
+        dataStr = '—';
+      }
+      const diff = entry.diff || [];
+      const diffHtml = diff.length
+        ? diff.map(k => `<span style="background:#e0f2fe;color:#0284c7;padding:1px 6px;border-radius:10px;font-size:10px;font-weight:600;margin-right:4px;display:inline-block;margin-bottom:2px">${k}</span>`).join('')
+        : '<span style="color:#94a3b8;font-size:11px">sem alterações</span>';
+
+      return `
+        <div style="border-left:3px solid #0284c7;background:#f8fafc;padding:8px 10px;border-radius:0 6px 6px 0;margin-bottom:6px;font-size:12px">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;flex-wrap:wrap;gap:4px">
+            <strong style="color:#0A3D62">${entry.alterado_por || 'Admin'}</strong>
+            <span style="font-size:10px;color:#94a3b8">${dataStr}</span>
+          </div>
+          ${entry.motivo ? `<div style="color:#475569;font-style:italic;margin-bottom:4px">💬 "${_escDrawer(entry.motivo)}"</div>` : ''}
+          <div style="margin-top:4px">
+            <span style="font-size:10px;color:#64748b;font-weight:600;text-transform:uppercase">Features alteradas:</span><br>
+            ${diffHtml}
+          </div>
+        </div>`;
+    }).join('');
+  } catch (e) {
+    console.warn('[cortesia-log]', e.message);
+    wrap.style.display = 'none';
+  }
+}
+
+// ─── Notificar assinante sobre atualização de features ─────────────────────
+async function _notificarAssinanteSincronizacao(uid, featuresAlteradas) {
+  try {
+    const admin = JSON.parse(localStorage.getItem('usuarioLogado') || '{}');
+    const lista = Array.isArray(featuresAlteradas) && featuresAlteradas.length
+      ? featuresAlteradas.join(', ')
+      : 'configuração do plano';
+
+    await db.collection('usuarios').doc(uid).collection('solicitacoes').add({
+      tipo: 'mensagem_admin',
+      acao: 'sincronizar_features',        // ← flag especial
+      titulo: '✨ Seu plano foi atualizado!',
+      descricao: `A equipe Radar SIOPE modificou seu acesso. Clique no botão abaixo para ativar as novas permissões no app.\n\nRecursos alterados: ${lista}`,
+      status: 'atendida',
+      permite_resposta: false,
+      lida: false,
+      enviado_por: admin.nome || admin.email || 'Admin',
+      data_solicitacao: new Date().toISOString(),
+    });
+  } catch (e) {
+    console.warn('[drawer] Falha ao notificar assinante:', e.message);
+  }
 }
 
 // ─── Exportações globais ─────────────────────────────────────────────────────
@@ -1275,5 +1847,7 @@ window._confirmarEncerramentoDireto = _confirmarEncerramentoDireto;
 window._gerarLinkMulta = _gerarLinkMulta;
 window._confirmarEncerramentoDireto = _confirmarEncerramentoDireto;
 window._confirmarEncerramentoFinal = _confirmarEncerramentoFinal;
+window._salvarFeaturesUsuario = _salvarFeaturesUsuario;
+window._enviarLinkAcessoAdmin = _enviarLinkAcessoAdmin;
 
 document.addEventListener('DOMContentLoaded', () => setTimeout(atualizarBadgeUsuarios, 1500));

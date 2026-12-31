@@ -1,0 +1,658 @@
+// ─── Estado global ────────────────────────────────────────────────────────────
+let filtroStatusSolicitacoes = 'todos';
+let solicitacaoEmEdicao = { usuarioId: null, solicitacaoId: null };
+
+// ─── Inicialização ────────────────────────────────────────────────────────────
+document.addEventListener('DOMContentLoaded', async () => {
+  const usuario = _usuarioSessao();
+  if (!usuario || !(await _sessaoAtiva(usuario))) { _mostrarSemSessao(); return; }
+  await window.garantirAuth?.();
+
+  const uid = usuario.id;
+
+  carregarAssinaturas(uid);
+  carregarHistoricoSolicitacoes(uid);
+
+  const nomeEl = document.getElementById('nome-usuario');
+  if (nomeEl) {
+    nomeEl.textContent = usuario.nome || usuario.email || 'Usuário';
+  }
+});
+
+// ─── Helpers ─────────────────────────────────────────────────────────────────
+// ─── Identidade do assinante (sessão do app) ──────────────────────────────────
+// O acesso ao painel vem da sessão criada pelo link do e-mail (rs_pwa_session).
+function _usuarioSessao() {
+  try {
+    const s = JSON.parse(localStorage.getItem('rs_pwa_session') || 'null');
+    if (!s || !s.uid) return null;
+    return { id: s.uid, nome: s.nome || '', email: s.email || '', session_id: s.session_id || '' };
+  } catch (_) { return null; }
+}
+
+// Confere no servidor se a sessão segue ativa (mesma rota usada pelo app)
+async function _sessaoAtiva(usuario) {
+  const session_id = sessionStorage.getItem('rs_tab_session_id') || usuario.session_id;
+  if (!session_id) return false;
+  try {
+    const resp = await fetch('/api/pagamentoMP?acao=validar-sessao', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uid: usuario.id, session_id }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    return !!(resp.ok && data.valido);
+  } catch (_) {
+    return true; // sem rede: mesmo benefício da dúvida do app
+  }
+}
+
+// Sem sessão válida: dentro do app avisa o pai (fecha o modal); fora, mostra orientação
+function _mostrarSemSessao() {
+  if (window.parent !== window) {
+    try { window.parent.postMessage({ tipo: 'rs:sessaoInvalida' }, window.location.origin); } catch (_) {}
+  }
+  document.body.innerHTML = `
+    <div style="font-family:system-ui,sans-serif;max-width:420px;margin:12vh auto;padding:28px;
+                text-align:center;background:#fff;border-radius:14px;box-shadow:0 4px 12px rgba(0,0,0,.15)">
+      <div style="font-size:34px">🔒</div>
+      <h2 style="margin:10px 0 6px;color:#0f3a5f">Acesse pelo app</h2>
+      <p style="color:#475569;font-size:14px;line-height:1.5;margin:0">
+        A Área do Assinante abre a partir do app do Radar SIOPE, no aparelho em que você ativou o seu acesso.
+        Se precisar de um novo link, peça pela tela de entrada do app.
+      </p>
+      <a href="https://app.radarsiope.com.br/verNewsletterComToken.html" target="_top"
+         style="display:inline-block;margin-top:16px;padding:10px 18px;background:#007acc;color:#fff;
+                border-radius:8px;text-decoration:none;font-weight:700">Abrir o app</a>
+    </div>`;
+}
+
+function fmtData(valor) {
+  if (!valor) return '—';
+  const d = typeof valor?.toDate === 'function' ? valor.toDate() : new Date(valor);
+  if (isNaN(d)) return String(valor);
+  return d.toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
+function fmtBRL(centavos) {
+  if (!centavos && centavos !== 0) return '—';
+  return (Number(centavos) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+}
+
+function fmtStatus(status) {
+  const mapa = {
+    ativa: { cor: '#22c55e', icone: '✅', label: 'Ativa' },
+    ativo: { cor: '#22c55e', icone: '✅', label: 'Ativa' },
+    pendente_pagamento: { cor: '#f59e0b', icone: '⏳', label: 'Aguardando pagamento' },
+    pendente: { cor: '#f59e0b', icone: '⏳', label: 'Pendente' },
+    cancelada: { cor: '#ef4444', icone: '❌', label: 'Cancelada' },
+    cancelado: { cor: '#ef4444', icone: '❌', label: 'Cancelada' },
+    pago: { cor: '#22c55e', icone: '💰', label: 'Pago' },
+    gratuito: { cor: '#22c55e', icone: '🎁', label: 'Gratuito (cupom)' },
+    aprovado: { cor: '#22c55e', icone: '💰', label: 'Aprovado' },
+    falhou: { cor: '#ef4444', icone: '❌', label: 'Falhou' },
+    aberta: { cor: '#3b82f6', icone: '📤', label: 'Aberta' },
+    atendida: { cor: '#22c55e', icone: '✅', label: 'Atendida' },
+  };
+  return mapa[String(status).toLowerCase()] || { cor: '#94a3b8', icone: '❔', label: status || '—' };
+}
+
+// ─── Minhas Assinaturas ───────────────────────────────────────────────────────
+async function carregarAssinaturas(uid) {
+  const container = document.getElementById('minhas-assinaturas');
+  if (!container) return;
+  container.innerHTML = '<p class="loading">Carregando...</p>';
+
+  try {
+    // 1. Buscar features ativas dinamicamente da coleção 'features'
+    let featuresList = [];
+    try {
+      if (window.FeaturesManager && typeof window.FeaturesManager.carregarFeatures === 'function') {
+        featuresList = await window.FeaturesManager.carregarFeatures();
+      } else {
+        // Fallback direto ao Firestore
+        const snap = await db.collection('features')
+          .where('ativo', '==', true)
+          .orderBy('ordem', 'asc')
+          .get();
+        featuresList = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      }
+    } catch (e) {
+      console.warn('[painel] Erro ao carregar features dinâmicas:', e);
+      // Em caso de erro, continua com lista vazia (não quebra a tela)
+    }
+
+    const assinSnap = await db.collection('usuarios').doc(uid)
+      .collection('assinaturas').orderBy('data_cadastro', 'desc').get();
+
+    if (assinSnap.empty) {
+      container.innerHTML = `
+        <div class="empty-state">
+          <div style="font-size:32px">📄</div>
+          <p>Você não possui assinaturas registradas.</p>
+          <a href="/assinatura.html" class="btn-primary" style="display:inline-block;margin-top:8px;text-decoration:none">
+            Ver planos →
+          </a>
+        </div>`;
+      return;
+    }
+
+    let html = '';
+    let _cardLinkRendered = false;
+
+    for (const doc of assinSnap.docs) {
+      const a = doc.data();
+      const assinaturaId = doc.id;
+      const st = fmtStatus(a.status);
+      const userFeatures = a.features_snapshot || {};
+
+      // 2. Renderização dinâmica das badges (substitui o objeto estático featuresLabels)
+      const featuresHtml = featuresList
+        .filter(f => f.ativo && userFeatures[f.id]) // Mostra apenas se ativo E se o usuário tem
+        .map(f => {
+          let label = `${f.icone} ${f.nome}`;
+          // Exibe valor se for numérico ou texto (ex: 20h/mês, Premium)
+          const val = userFeatures[f.id];
+          if (f.tipo === 'number' && val > 0) label += ` (${val}${f.unidade || ''})`;
+          else if (f.tipo === 'text' && val) label += ` (${val})`;
+          return `<span class="feature-badge">${label}</span>`;
+        }).join('');
+
+      // Buscar pagamentos desta assinatura
+      let pagamentosHtml = '';
+      try {
+        const pagSnap = await db.collection('usuarios').doc(uid)
+          .collection('assinaturas').doc(assinaturaId)
+          .collection('pagamentos')
+          .orderBy('data_pagamento', 'desc')
+          .limit(12).get();
+
+        if (!pagSnap.empty) {
+          const linhas = pagSnap.docs.map(pd => {
+            const p = pd.data();
+            const pst = fmtStatus(p.status);
+            const parcela = p.numero_parcela
+              ? `Parcela ${p.numero_parcela}${p.mpInstallments > 1 ? `/${p.mpInstallments}` : ''}` : 'Pagamento';
+            const metodo = p.mpPaymentMethod || p.metodo_pagamento || '—';
+            return `
+              <div class="pagamento-row">
+                <div>
+                  <span style="font-weight:700;font-size:12px">${parcela}</span>
+                  <span style="font-size:11px;color:var(--muted);margin-left:6px">${metodo}</span>
+                </div>
+                <div style="display:flex;align-items:center;gap:10px">
+                  <span style="font-size:12px">${fmtData(p.data_pagamento)}</span>
+                  <span style="font-size:11px;font-weight:700;color:${pst.cor}">${pst.icone} ${pst.label}</span>
+                  <span style="font-size:13px;font-weight:700">${fmtBRL(p.valor_centavos ?? p.valor_total_centavos)}</span>
+                </div>
+              </div>`;
+          }).join('');
+
+          pagamentosHtml = `
+            <div class="pagamentos-lista">
+              <div class="pagamentos-titulo">💳 Pagamentos</div>
+              ${linhas}
+            </div>`;
+        }
+      } catch (e) { /* pagamentos não críticos */ }
+
+      html += `
+        <div class="assinatura-card" style="--st-cor:${st.cor}">
+          <div class="assinatura-header">
+            <div>
+              <div class="assinatura-plano">${a.plano_nome || a.plano_slug || 'Plano'}</div>
+              <div class="assinatura-ciclo">${a.ciclo === 'anual' ? '🗓️ Anual' : '🗓️ Mensal'} · ${fmtBRL(a.valor_final * 100 || a.amountCentavos)}</div>
+            </div>
+            <div class="assinatura-status" style="color:${st.cor}">
+              ${st.icone} ${st.label}
+            </div>
+          </div>
+ 
+          <div class="assinatura-datas">
+            <span>📅 Início: <strong>${fmtData(a.data_inicio)}</strong></span>
+            <span>🔄 Renovação: <strong>${fmtData(a.data_proxima_renovacao)}</strong></span>
+          </div>
+ 
+          ${featuresHtml ? `<div class="features-lista">${featuresHtml}</div>` : ''}
+ 
+          ${pagamentosHtml}
+ 
+          ${a.status !== 'ativa' && a.status !== 'ativo' ? `
+            <div style="margin-top:10px">
+              <a href="/assinatura.html" class="btn-primary" style="display:inline-block;text-decoration:none;font-size:12px">
+                🔄 Renovar assinatura →
+              </a>
+            </div>` : ''}
+        </div>`;
+
+      // Renderiza o card de novo link SOMENTE para a primeira assinatura ativa
+      if (a.status === 'ativa' && !_cardLinkRendered) {
+        _cardLinkRendered = true;
+        _renderCardNovoLink(uid, assinaturaId);
+      }
+    }
+
+    container.innerHTML = html;
+
+  } catch (err) {
+    console.error('[assinaturas]', err);
+    container.innerHTML = '<p class="erro">Erro ao carregar assinaturas.</p>';
+  }
+}
+
+// ─── Suporte ──────────────────────────────────────────────────────────────────
+document.addEventListener('DOMContentLoaded', () => {
+  const btnSuporte = document.getElementById('btn-enviar-suporte');
+  if (btnSuporte) {
+    btnSuporte.addEventListener('click', enviarSolicitacao);
+  }
+});
+
+// ─── ENVIO DE SOLICITAÇÃO (ATUALIZADA COM FLUXO DE CANCELAMENTO) ─────────────
+// ─── Chamadas ao servidor do painel (autenticadas pela sessão do app) ─────────
+async function _apiPainel(acao, corpo = {}) {
+  const usuario = _usuarioSessao();
+  if (!usuario) { _mostrarSemSessao(); throw new Error('Sessão ausente.'); }
+  const session_id = sessionStorage.getItem('rs_tab_session_id') || usuario.session_id;
+  const resp = await fetch('/api/pagamentoMP?acao=' + acao, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...corpo, uid: usuario.id, session_id }),
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (resp.status === 401) { _mostrarSemSessao(); throw new Error(data.message || 'Sessão inválida.'); }
+  if (!resp.ok || !data.ok) {
+    const e = new Error(data.message || `Erro ${resp.status}`);
+    e.status = resp.status;
+    throw e;
+  }
+  return data;
+}
+
+async function enviarSolicitacao() {
+  const usuario = _usuarioSessao();
+  if (!usuario) { _mostrarSemSessao(); return; }
+  const tipoEl = document.getElementById('tipo-suporte');
+  const descEl = document.getElementById('mensagem-suporte');
+  const feedback = document.getElementById('suporte-feedback');
+  const tipo = tipoEl?.value || '';
+  const descricao = descEl?.value.trim() || '';
+  if (feedback) feedback.innerHTML = '';
+
+  if (!descricao && !tipo.toLowerCase().includes('cancelamento')) {
+    if (feedback) feedback.innerHTML = `<span style="color:#ef4444">❌ Descreva sua solicitação.</span>`;
+    return;
+  }
+
+  // 🔹 Intercepta cancelamento
+  if (tipo.toLowerCase().includes('cancelamento')) {
+    await _processarSolicitacaoCancelamento(usuario.id, descricao);
+    return;
+  }
+
+  // ✅ Fluxo normal
+  try {
+    await _apiPainel('painel-solicitacao-criar', { tipo, descricao });
+    if (feedback) feedback.innerHTML = `<span style="color:#22c55e">✅ Solicitação enviada com sucesso!</span>`;
+    if (descEl) descEl.value = '';
+    carregarHistoricoSolicitacoes(usuario.id);
+  } catch (err) {
+    console.error('[suporte]', err);
+    if (feedback) {
+      feedback.innerHTML = '';
+      const aviso = document.createElement('span');
+      aviso.style.color = '#ef4444';
+      aviso.textContent = '❌ ' + (err.message || 'Erro ao enviar.');
+      feedback.appendChild(aviso);
+    }
+  }
+}
+
+// ─── MODAL + CÁLCULO DE CANCELAMENTO ──────────────────────────────────────────
+async function _processarSolicitacaoCancelamento(uid, descricao) {
+  // 1. O servidor localiza a assinatura ativa e calcula a multa
+  let sim;
+  try {
+    sim = await _apiPainel('painel-cancelamento-simular');
+  } catch (err) {
+    alert('⚠️ ' + (err.message || 'Não foi possível simular o cancelamento.'));
+    return;
+  }
+  if (sim.jaTemCancelamento) {
+    alert('⚠️ Você já tem uma solicitação de cancelamento em análise.');
+    return;
+  }
+
+  // 2. Exibir modal de confirmação
+  _abrirModalConfirmacaoCancelamento({
+    plano: sim.plano,
+    ciclo: sim.ciclo || '—',
+    inicio: new Date(sim.inicio).toLocaleDateString('pt-BR'),
+    fimFid: sim.fimFid ? new Date(sim.fimFid).toLocaleDateString('pt-BR') : 'Não se aplica',
+    mesesUsados: sim.mesesUsados,
+    valorMulta: sim.valorMulta,
+    descontoMensal: sim.descontoMensal,
+    temFid: sim.temFid,
+    onConfirm: async () => {
+      // 3. O servidor recalcula a multa e registra a solicitação
+      try {
+        await _apiPainel('painel-cancelamento-solicitar', { descricao });
+        alert('✅ Solicitação enviada! Nossa equipe analisará e entrará em contato, se necessário.');
+        document.getElementById('mensagem-suporte').value = '';
+        carregarHistoricoSolicitacoes(uid);
+        _fecharModalCancelamento();
+      } catch (err) {
+        console.error('[cancelamento] Erro ao registrar:', err);
+        alert('❌ ' + (err.message || 'Erro ao registrar solicitação. Tente novamente.'));
+      }
+    },
+    onCancel: () => {
+      _fecharModalCancelamento();
+    }
+  });
+}
+
+// ─── SOLICITAÇÃO DE NOVO LINK DE ACESSO ──────────────────────────────────────
+// ─── RENDERIZAÇÃO DO MODAL ────────────────────────────────────────────────────
+function _abrirModalConfirmacaoCancelamento(dados) {
+  _fecharModalCancelamento();
+
+  // ✅ Protege chamadas de toLocaleString com fallback numérico
+  const fmtBRL = (v) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  const descontoMensal = Number(dados.descontoMensal) || 0;
+  const valorMulta = Number(dados.valorMulta) || 0;
+
+  const multaHtml = dados.temFid
+    ? `<div style="background:#fffbeb;border:1px solid #fde68a;padding:14px;border-radius:8px;margin:14px 0;font-size:13px">
+         <strong>⚖️ Cláusula de Fidelização Aplicada</strong><br>
+         Ajuste proporcional: ${dados.mesesUsados} meses × ${fmtBRL(descontoMensal)} = 
+         <span style="color:#b45309;font-weight:700;font-size:15px">${fmtBRL(valorMulta)}</span>
+       </div>`
+    : `<div style="background:#f0fdf4;border:1px solid #bbf7d0;padding:14px;border-radius:8px;margin:14px 0;font-size:13px">
+         <strong>✅ Sem Multa</strong><br>
+         Você está fora do período de fidelização ou seu plano não possui cláusula de ajuste.
+       </div>`;
+
+  const modal = document.createElement('div');
+  modal.id = 'modal-cancelamento';
+  modal.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center;z-index:9999;backdrop-filter:blur(2px);animation:fadeIn .2s ease;';
+  modal.innerHTML = `
+    <div style="background:#fff;padding:24px;border-radius:12px;max-width:500px;width:92%;box-shadow:0 10px 25px rgba(0,0,0,0.2);">
+      <h3 style="margin:0 0 16px;font-size:18px;color:#0A3D62">⛔ Solicitar Cancelamento de Assinatura</h3>
+      <div style="background:#f8fafc;padding:12px;border-radius:8px;font-size:13px;line-height:1.7;border:1px solid #e2e8f0">
+        <strong>Plano:</strong> ${dados.plano} (${dados.ciclo} meses)<br>
+        <strong>Início:</strong> ${dados.inicio}<br>
+        <strong>Fidelização até:</strong> ${dados.fimFid}<br>
+        <strong>Meses utilizados:</strong> ${dados.mesesUsados}
+      </div>
+      ${multaHtml}
+      <p style="font-size:12px;color:#64748b;margin-top:8px;line-height:1.5">
+        Ao prosseguir, sua solicitação será enviada para análise administrativa. 
+        ${valorMulta > 0 ? 'Se aplicável, você receberá um link de pagamento para concluir o encerramento.' : 'O cancelamento será processado após confirmação da equipe.'}
+      </p>
+      <div style="display:flex;gap:12px;margin-top:20px;justify-content:flex-end">
+        <button id="btn-desistir-cancel" style="padding:9px 16px;border:1px solid #cbd5e1;background:#fff;border-radius:6px;cursor:pointer;font-weight:600;color:#475569;transition:all .2s">❌ Desistir</button>
+        <button id="btn-prosseguir-cancel" style="padding:9px 16px;border:none;background:#0A3D62;color:#fff;border-radius:6px;cursor:pointer;font-weight:600;transition:all .2s">✅ Prosseguir</button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(modal);
+
+  document.getElementById('btn-desistir-cancel').onclick = dados.onCancel;
+  document.getElementById('btn-prosseguir-cancel').onclick = dados.onConfirm;
+}
+
+function _fecharModalCancelamento() {
+  const el = document.getElementById('modal-cancelamento');
+  if (el) el.remove();
+}
+
+// ─── Histórico de Solicitações ────────────────────────────────────────────────
+function filtrarSolicitacoes(status) {
+  filtroStatusSolicitacoes = status;
+  // Atualiza botão ativo
+  document.querySelectorAll('#filtros-solicitacoes button').forEach(btn => {
+    btn.classList.toggle('ativo', btn.dataset.filter === status);
+  });
+  const usuario = _usuarioSessao();
+  if (usuario) carregarHistoricoSolicitacoes(usuario.id);
+}
+
+function _escPainel(v) {
+  return String(v ?? '').replace(/[&<>"']/g, c =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function linkify(texto) {
+  if (!texto) return '';
+  let t = String(texto);
+  // Mensagem em HTML vira texto puro (o DOMParser não executa nada)
+  if (/<\/?[a-z][^>]*>/i.test(t)) {
+    t = new DOMParser().parseFromString(t.replace(/<(br|\/p|\/div|\/li)\b[^>]*>/gi, '\n'), 'text/html').body.textContent || '';
+  }
+  return _escPainel(t).replace(/\n/g, '<br>').replace(/(https?:\/\/(?:(?!&quot;|&#39;|&lt;|&gt;)[^\s<])+)/g, (url) => {
+    const id = 'lk-' + Math.random().toString(36).slice(2, 9);
+    return `<span class="link-wrap"><a href="${url}" target="_blank" rel="noopener" class="link-inline" id="txt-${id}">${url}</a><button class="btn-copiar-inline" type="button" onclick="copiarLinkInline('${id}', this)" title="Copiar link">📋</button></span>`;
+  });
+}
+
+function copiarLinkInline(id, btn) {
+  const alvo = document.getElementById('txt-' + id);
+  if (!alvo) return;
+  navigator.clipboard.writeText(alvo.href).then(() => {
+    const original = btn.textContent;
+    btn.textContent = '✅';
+    setTimeout(() => { btn.textContent = original; }, 1500);
+  });
+}
+
+function carregarHistoricoSolicitacoes(uid) {
+  const container = document.getElementById('historico-solicitacoes');
+  if (!container) return;
+  container.innerHTML = '<p class="loading">Carregando...</p>';
+
+  const contadores = { aberta: 0, pendente: 0, atendida: 0, cancelada: 0 };
+
+  db.collection('usuarios').doc(uid).collection('solicitacoes')
+    .orderBy('data_solicitacao', 'desc')
+    .get()
+    .then(snap => {
+      if (snap.empty) {
+        container.innerHTML = '<p style="color:var(--muted);font-size:13px">Nenhuma solicitação registrada.</p>';
+        return;
+      }
+
+      let html = '';
+
+      snap.forEach(doc => {
+        const s = doc.data();
+        const status = (s.status || 'pendente').toLowerCase();
+        contadores[status] = (contadores[status] || 0) + 1;
+
+        if (filtroStatusSolicitacoes !== 'todos' && status !== filtroStatusSolicitacoes) return;
+
+        const st = fmtStatus(status);
+
+        // Mensagem administrativa
+        if (s.tipo === 'envio_manual_admin') {
+          html += `
+            <div class="solicitacao-item" style="--st-cor:#3b82f6">
+              <div class="solicitacao-tipo">📧 Mensagem da equipe Radar SIOPE</div>
+              <div class="solicitacao-desc">
+                ${s.assunto ? `<strong>${_escPainel(s.assunto)}</strong><br>` : ''}
+                <div class="msg-truncada" id="msg-${doc.id}">
+                  ${linkify((s.mensagem || s.resposta_html_enviada || '').substring(0, 200))}...
+                </div>
+                <button class="btn-expandir" id="btn-exp-${doc.id}"
+                  onclick="expandirMensagem('${doc.id}', '${encodeURIComponent(s.mensagem || s.resposta_html_enviada || '').replace(/'/g, '%27')}')">
+                  Ver mensagem completa
+                </button>
+              </div>
+              <div class="solicitacao-meta">${fmtData(s.data_envio || s.data_solicitacao)}</div>
+            </div>`;
+          return;
+        }
+
+        const respostaHtml = s.resposta && (status === 'atendida' || status === 'cancelada')
+          ? `<div class="solicitacao-resposta">
+               💡 <strong>Resposta:</strong> ${linkify(s.resposta)}
+             </div>` : '';
+
+        html += `
+          <div class="solicitacao-item" style="--st-cor:${st.cor}">
+            <div class="solicitacao-header">
+              <span class="solicitacao-tipo">${_escPainel(s.tipo || 'Outros')}</span>
+              <span class="solicitacao-status" style="color:${st.cor}">${st.icone} ${st.label}</span>
+            </div>
+            <div class="solicitacao-desc">${linkify(s.descricao || '')}</div>
+            ${respostaHtml}
+            <div class="solicitacao-footer">
+              <span class="solicitacao-meta">${fmtData(s.data_solicitacao)}</span>
+              <div style="display:flex;gap:6px">
+                ${status === 'pendente'
+            ? `<button class="btn-sm" onclick="editarSolicitacao('${uid}','${doc.id}','${encodeURIComponent(s.descricao || '').replace(/'/g, '%27')}')">✏️ Editar</button>` : ''}
+                ${status === 'aberta' || status === 'pendente'
+            ? `<button class="btn-sm btn-sm-danger" onclick="cancelarSolicitacao('${uid}','${doc.id}')">Cancelar</button>` : ''}
+              </div>
+            </div>
+          </div>`;
+      });
+
+      // Atualiza contadores nos filtros
+      document.querySelectorAll('#filtros-solicitacoes button').forEach(btn => {
+        const f = btn.dataset.filter;
+        if (f === 'todos') { btn.textContent = 'Todos'; return; }
+        const c = contadores[f] || 0;
+        btn.textContent = `${f.charAt(0).toUpperCase() + f.slice(1)}${c ? ` (${c})` : ''}`;
+      });
+
+      container.innerHTML = html || '<p style="color:var(--muted);font-size:13px">Nenhuma solicitação neste filtro.</p>';
+    })
+    .catch(err => {
+      console.error('[solicitacoes]', err);
+      container.innerHTML = '<p class="erro">Erro ao carregar histórico.</p>';
+    });
+}
+
+// ─── Editar / Cancelar Solicitação ────────────────────────────────────────────
+function editarSolicitacao(uid, solicitacaoId, descricaoAtual) {
+  solicitacaoEmEdicao = { usuarioId: uid, solicitacaoId };
+  document.getElementById('nova-descricao').value = decodeURIComponent(descricaoAtual);
+  document.getElementById('modal-editar-solicitacao').classList.add('show');
+}
+
+async function salvarEdicaoSolicitacao() {
+  const novaDescricao = document.getElementById('nova-descricao').value.trim();
+  if (!novaDescricao) { mostrarMensagem('A descrição não pode estar vazia.'); return; }
+  const { usuarioId, solicitacaoId } = solicitacaoEmEdicao;
+  try {
+    await _apiPainel('painel-solicitacao-editar', { solicitacaoId, descricao: novaDescricao });
+    fecharModalEdicao();
+    carregarHistoricoSolicitacoes(usuarioId);
+  } catch (err) {
+    console.error(err);
+    mostrarMensagem(err.message || 'Erro ao atualizar.');
+  }
+}
+
+function fecharModalEdicao() {
+  document.getElementById('modal-editar-solicitacao').classList.remove('show');
+}
+
+async function cancelarSolicitacao(uid, solicitacaoId) {
+  if (!confirm('Deseja realmente cancelar esta solicitação?')) return;
+  try {
+    await _apiPainel('painel-solicitacao-cancelar', { solicitacaoId });
+    carregarHistoricoSolicitacoes(uid);
+  } catch (err) {
+    console.error(err);
+    mostrarMensagem(err.message || 'Erro ao cancelar.');
+  }
+}
+
+// ─── Expandir mensagem admin ──────────────────────────────────────────────────
+function expandirMensagem(id, mensagemEncoded) {
+  const div = document.getElementById('msg-' + id);
+  const btn = document.getElementById('btn-exp-' + id);
+  if (!div || !btn) return;
+
+  if (div.dataset.expandido === 'true') {
+    div.innerHTML = div.dataset.curta;
+    div.dataset.expandido = 'false';
+    btn.textContent = 'Ver mensagem completa';
+  } else {
+    div.dataset.curta = div.innerHTML;
+    div.innerHTML = linkify(decodeURIComponent(mensagemEncoded));
+    div.dataset.expandido = 'true';
+    btn.textContent = 'Recolher';
+  }
+}
+
+// ─── Card de Novo Link de Acesso ──────────────────────────────────────────────
+// O link é reenviado por e-mail (o servidor limita: 1 envio a cada 20 min e 3 por dia).
+// O link NÃO aparece na tela: só chega ao e-mail cadastrado da assinatura.
+function _renderCardNovoLink(uid, assinaturaId) {
+  const card = document.getElementById('card-link-acesso');
+  if (!card) return;
+
+  card.innerHTML = `
+    <div class="card-link-wrap">
+      <div class="card-link-corpo">
+        <div class="card-link-icone">🔗</div>
+        <div>
+          <div class="card-link-titulo">Precisa de um novo link de acesso?</div>
+          <div class="card-link-sub">
+            Enviamos o link para o <strong>e-mail da sua assinatura</strong>.
+            Use quando quiser acessar o app em um <strong>novo dispositivo</strong>
+            ou após limpar o navegador.
+          </div>
+        </div>
+      </div>
+      <div class="card-link-rodape">
+        <button class="btn-gerar-link" id="btn-gerar-link"
+          onclick="gerarNovoLinkAcesso('${uid}', '${assinaturaId}')">
+          📧 Reenviar link por e-mail
+        </button>
+      </div>
+      <span class="card-link-badge" id="link-acesso-status" style="display:none"></span>
+    </div>`;
+}
+
+async function gerarNovoLinkAcesso(uid, assinaturaId) {
+  const btn = document.getElementById('btn-gerar-link');
+  const status = document.getElementById('link-acesso-status');
+  const _status = (texto, erro) => {
+    if (!status) return;
+    status.style.display = 'block';
+    status.style.color = erro ? '#b91c1c' : '';
+    status.textContent = texto;
+  };
+
+  if (btn) { btn.disabled = true; btn.textContent = 'Enviando...'; }
+
+  try {
+    // A rota mantém o nome antigo, mas agora só reenvia o link por e-mail
+    const resp = await fetch('/api/pagamentoMP?acao=regenerar-token-ativacao', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...window._credApp?.(), assinaturaId }),
+    });
+
+    const data = await resp.json().catch(() => ({}));
+
+    if (!resp.ok || !data.ok) {
+      _status(data.message || 'Não foi possível enviar o link. Tente novamente.', true);
+      if (btn) { btn.disabled = false; btn.textContent = '📧 Reenviar link por e-mail'; }
+      return;
+    }
+
+    _status(`✅ Enviado para ${data.email_mascarado || 'o e-mail da assinatura'}. Confira também o spam.`, false);
+    // Mantém o botão travado: o servidor só aceita novo envio após o intervalo mínimo
+    if (btn) btn.textContent = '✅ Link enviado';
+
+  } catch (err) {
+    console.error('[link-acesso]', err);
+    _status('Erro de conexão. Verifique sua internet e tente novamente.', true);
+    if (btn) { btn.disabled = false; btn.textContent = '📧 Reenviar link por e-mail'; }
+  }
+}
