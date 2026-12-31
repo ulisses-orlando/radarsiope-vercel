@@ -29,7 +29,9 @@ const LS_INSTALL_DELAY = 'rs_install_delay';
 async function initRadarPWA() {
   await registrarServiceWorker();
   agendarBannerInstalacao();
-  await initOneSignal();
+  // O aviso de alertas só aparece depois que há um usuário identificado
+  if (window._radarUser) await initOneSignal();
+  else window.addEventListener('radarUserReady', () => initOneSignal(), { once: true });
 }
 
 // ─── Service Worker ───────────────────────────────────────────────────────────
