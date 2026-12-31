@@ -433,14 +433,14 @@ async function _renderResumo() {
       <div class="drawer-secao">
         <div class="drawer-secao-titulo">👤 Dados do usuário</div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:13px">
-          <div><span style="color:#64748b;font-size:11px">Nome</span><br><strong>${d.nome || '—'}</strong></div>
-          <div><span style="color:#64748b;font-size:11px">E-mail</span><br><strong>${d.email || '—'}</strong></div>
-          <div><span style="color:#64748b;font-size:11px">Perfil</span><br><strong>${d.tipo_perfil || '—'}</strong></div>
+          <div><span style="color:#64748b;font-size:11px">Nome</span><br><strong>${_escDrawer(d.nome || '—')}</strong></div>
+          <div><span style="color:#64748b;font-size:11px">E-mail</span><br><strong>${_escDrawer(d.email || '—')}</strong></div>
+          <div><span style="color:#64748b;font-size:11px">Perfil</span><br><strong>${_escDrawer(d.tipo_perfil || '—')}</strong></div>
           <div><span style="color:#64748b;font-size:11px">Situação</span><br>${_stBadge(d.ativo ? 'ativo' : 'inativo')}</div>
-          <div><span style="color:#64748b;font-size:11px">UF / Município</span><br><strong>${d.cod_uf || '—'} / ${d.nome_municipio || '—'}</strong></div>
-          <div><span style="color:#64748b;font-size:11px">Telefone</span><br><strong>${d.telefone || '—'}</strong></div>
+          <div><span style="color:#64748b;font-size:11px">UF / Município</span><br><strong>${_escDrawer(d.cod_uf || '—')} / ${_escDrawer(d.nome_municipio || '—')}</strong></div>
+          <div><span style="color:#64748b;font-size:11px">Telefone</span><br><strong>${_escDrawer(d.telefone || '—')}</strong></div>
           <div><span style="color:#64748b;font-size:11px">Cadastro</span><br><strong>${_fmtData(d.data_cadastro)}</strong></div>
-          <div><span style="color:#64748b;font-size:11px">Pref. contato</span><br><strong>${d.preferencia_contato || '—'}</strong></div>
+          <div><span style="color:#64748b;font-size:11px">Pref. contato</span><br><strong>${_escDrawer(d.preferencia_contato || '—')}</strong></div>
         </div>
         <div style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap">
           <button class="btn-drawer-sm" onclick="abrirModalEditarUsuario('${uid}')">✏️ Editar</button>
@@ -887,7 +887,7 @@ async function _renderSolicitacoes() {
       // ── Botões exclusivos para SOLICITAR LINK DE ACESSO ──────────────────
       const isLinkAcesso = s.tipo === 'solicitar_link_acesso';
       if (isLinkAcesso) {
-        const assinaturaId = s.assinaturaId || '';
+        const assinaturaId = String(s.assinaturaId || '').replace(/[^\w-]/g, '');
 
         if (status === 'aberta' || status === 'pendente') {
           acoes = `
@@ -920,7 +920,7 @@ async function _renderSolicitacoes() {
         <div id="sol-card-${doc.id}" style="border-left:4px solid ${c};border-radius:8px;background:#f8fafc;padding:10px 12px;margin-bottom:10px">
           <div style="display:flex;justify-content:space-between;align-items:flex-start">
             <div style="min-width:0;flex:1">
-              <div style="font-weight:700;font-size:13px">${s.tipo || '—'}</div>
+              <div style="font-weight:700;font-size:13px">${_escDrawer(s.tipo || '—')}</div>
               <div style="font-size:12px;color:#64748b;margin-top:2px">${_escDrawer(s.descricao || s.texto || '—')}</div>
               <div style="font-size:11px;color:#94a3b8;margin-top:4px">📅 ${_fmtHora(s.data_solicitacao)}</div>
             </div>
@@ -1299,15 +1299,15 @@ async function _renderInteracoes() {
       h += `
         <div style="border-bottom:1px dashed #e2e8f0;padding:8px 0">
           <div style="display:flex;justify-content:space-between;align-items:center">
-            <span style="font-size:12px;font-weight:700">${i.tipo || '—'}</span>
+            <span style="font-size:12px;font-weight:700">${_escDrawer(i.tipo || '—')}</span>
             <span style="font-size:11px;color:#94a3b8">${_fmtHora(i.data)}</span>
           </div>
           <div style="font-size:12px;margin-top:3px">
             ${_stBadge(i.resultado || '—')}
-            ${i.responsavel ? `<span style="font-size:11px;color:#94a3b8;margin-left:6px">por ${i.responsavel}</span>` : ''}
+            ${i.responsavel ? `<span style="font-size:11px;color:#94a3b8;margin-left:6px">por ${_escDrawer(i.responsavel)}</span>` : ''}
           </div>
           ${i.nota ? `<div style="font-size:12px;color:#64748b;margin-top:4px;
-            background:#f1f5f9;border-radius:4px;padding:4px 8px">${i.nota}</div>` : ''}
+            background:#f1f5f9;border-radius:4px;padding:4px 8px">${_escDrawer(i.nota)}</div>` : ''}
         </div>`;
     });
     hist.innerHTML = h + '</div>';
@@ -1791,7 +1791,7 @@ async function _carregarLogCortesia(uid) {
             <strong style="color:#0A3D62">${entry.alterado_por || 'Admin'}</strong>
             <span style="font-size:10px;color:#94a3b8">${dataStr}</span>
           </div>
-          ${entry.motivo ? `<div style="color:#475569;font-style:italic;margin-bottom:4px">💬 "${entry.motivo}"</div>` : ''}
+          ${entry.motivo ? `<div style="color:#475569;font-style:italic;margin-bottom:4px">💬 "${_escDrawer(entry.motivo)}"</div>` : ''}
           <div style="margin-top:4px">
             <span style="font-size:10px;color:#64748b;font-weight:600;text-transform:uppercase">Features alteradas:</span><br>
             ${diffHtml}

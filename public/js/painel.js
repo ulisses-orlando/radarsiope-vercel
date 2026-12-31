@@ -418,9 +418,19 @@ function filtrarSolicitacoes(status) {
   if (usuario) carregarHistoricoSolicitacoes(usuario.id);
 }
 
+function _escPainel(v) {
+  return String(v ?? '').replace(/[&<>"']/g, c =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
 function linkify(texto) {
   if (!texto) return '';
-  return String(texto).replace(/(https?:\/\/[^\s<]+)/g, (url) => {
+  let t = String(texto);
+  // Mensagem em HTML vira texto puro (o DOMParser não executa nada)
+  if (/<\/?[a-z][^>]*>/i.test(t)) {
+    t = new DOMParser().parseFromString(t.replace(/<(br|\/p|\/div|\/li)\b[^>]*>/gi, '\n'), 'text/html').body.textContent || '';
+  }
+  return _escPainel(t).replace(/\n/g, '<br>').replace(/(https?:\/\/(?:(?!&quot;|&#39;|&lt;|&gt;)[^\s<])+)/g, (url) => {
     const id = 'lk-' + Math.random().toString(36).slice(2, 9);
     return `<span class="link-wrap"><a href="${url}" target="_blank" rel="noopener" class="link-inline" id="txt-${id}">${url}</a><button class="btn-copiar-inline" type="button" onclick="copiarLinkInline('${id}', this)" title="Copiar link">📋</button></span>`;
   });
@@ -469,12 +479,12 @@ function carregarHistoricoSolicitacoes(uid) {
             <div class="solicitacao-item" style="--st-cor:#3b82f6">
               <div class="solicitacao-tipo">📧 Mensagem da equipe Radar SIOPE</div>
               <div class="solicitacao-desc">
-                ${s.assunto ? `<strong>${s.assunto}</strong><br>` : ''}
+                ${s.assunto ? `<strong>${_escPainel(s.assunto)}</strong><br>` : ''}
                 <div class="msg-truncada" id="msg-${doc.id}">
                   ${linkify((s.mensagem || s.resposta_html_enviada || '').substring(0, 200))}...
                 </div>
                 <button class="btn-expandir" id="btn-exp-${doc.id}"
-                  onclick="expandirMensagem('${doc.id}', '${encodeURIComponent(s.mensagem || s.resposta_html_enviada || '')}')">
+                  onclick="expandirMensagem('${doc.id}', '${encodeURIComponent(s.mensagem || s.resposta_html_enviada || '').replace(/'/g, '%27')}')">
                   Ver mensagem completa
                 </button>
               </div>
@@ -491,7 +501,7 @@ function carregarHistoricoSolicitacoes(uid) {
         html += `
           <div class="solicitacao-item" style="--st-cor:${st.cor}">
             <div class="solicitacao-header">
-              <span class="solicitacao-tipo">${s.tipo || 'Outros'}</span>
+              <span class="solicitacao-tipo">${_escPainel(s.tipo || 'Outros')}</span>
               <span class="solicitacao-status" style="color:${st.cor}">${st.icone} ${st.label}</span>
             </div>
             <div class="solicitacao-desc">${linkify(s.descricao || '')}</div>
@@ -500,7 +510,7 @@ function carregarHistoricoSolicitacoes(uid) {
               <span class="solicitacao-meta">${fmtData(s.data_solicitacao)}</span>
               <div style="display:flex;gap:6px">
                 ${status === 'pendente'
-            ? `<button class="btn-sm" onclick="editarSolicitacao('${uid}','${doc.id}','${(s.descricao || '').replace(/'/g, "\\'")}')">✏️ Editar</button>` : ''}
+            ? `<button class="btn-sm" onclick="editarSolicitacao('${uid}','${doc.id}','${encodeURIComponent(s.descricao || '').replace(/'/g, '%27')}')">✏️ Editar</button>` : ''}
                 ${status === 'aberta' || status === 'pendente'
             ? `<button class="btn-sm btn-sm-danger" onclick="cancelarSolicitacao('${uid}','${doc.id}')">Cancelar</button>` : ''}
               </div>
@@ -527,7 +537,7 @@ function carregarHistoricoSolicitacoes(uid) {
 // ─── Editar / Cancelar Solicitação ────────────────────────────────────────────
 function editarSolicitacao(uid, solicitacaoId, descricaoAtual) {
   solicitacaoEmEdicao = { usuarioId: uid, solicitacaoId };
-  document.getElementById('nova-descricao').value = descricaoAtual;
+  document.getElementById('nova-descricao').value = decodeURIComponent(descricaoAtual);
   document.getElementById('modal-editar-solicitacao').classList.add('show');
 }
 
