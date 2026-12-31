@@ -419,8 +419,8 @@
         const respondida = !!msg.resposta; let dataFormatada = '—';
         try { const rawDate = msg.criado_em || msg.data_solicitacao; if (rawDate) { const d = rawDate.seconds ? new Date(rawDate.seconds * 1000) : new Date(rawDate); if (!isNaN(d.getTime())) dataFormatada = `em ${d.toLocaleDateString('pt-BR')}`; } } catch (e) { }
         const tipoLabel = msg.tipo === 'sugestao_tema' ? '💡 Sugestão de tema' : '💬 Mensagem';
-        const respostaHtml = respondida ? `<div class="rs-fc-msg-resposta"><div class="rs-fc-msg-resposta-label">✅ Resposta da equipe</div>${msg.resposta}</div>` : '';
-        html += `<div class="rs-fc-msg-card ${respondida ? 'respondida' : ''}"><div class="rs-fc-msg-topo"><span class="rs-fc-msg-tipo">${tipoLabel}</span><div style="display:flex;gap:6px;align-items:center"><span class="rs-fc-badge-status ${respondida ? 'respondida' : 'aberta'}">${msg.tipo === 'sugestao_tema' ? 'Enviada' : (respondida ? 'Respondida' : 'Aguardando')}</span><span class="rs-fc-msg-data">${dataFormatada}</span></div></div><div class="rs-fc-msg-texto">${msg.texto || msg.descricao || ''}</div>${respostaHtml}</div>`;
+        const respostaHtml = respondida ? `<div class="rs-fc-msg-resposta"><div class="rs-fc-msg-resposta-label">✅ Resposta da equipe</div>${_esc(msg.resposta)}</div>` : '';
+        html += `<div class="rs-fc-msg-card ${respondida ? 'respondida' : ''}"><div class="rs-fc-msg-topo"><span class="rs-fc-msg-tipo">${tipoLabel}</span><div style="display:flex;gap:6px;align-items:center"><span class="rs-fc-badge-status ${respondida ? 'respondida' : 'aberta'}">${msg.tipo === 'sugestao_tema' ? 'Enviada' : (respondida ? 'Respondida' : 'Aguardando')}</span><span class="rs-fc-msg-data">${dataFormatada}</span></div></div><div class="rs-fc-msg-texto">${_esc(msg.texto || msg.descricao || '')}</div>${respostaHtml}</div>`;
       });
     } else { html += `<div class="rs-fc-vazio"><span>💬</span>Nenhuma mensagem ainda.</div>`; }
 

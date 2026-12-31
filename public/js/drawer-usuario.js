@@ -75,6 +75,11 @@ async function _incrementarContador(campo, delta = 1) {
  * Lê o badge a partir do doc contador (1 leitura).
  * Se o doc não existir, inicializa com zeros sem varrer dados.
  */
+function _escDrawer(v) {
+  return String(v ?? '').replace(/[&<>"']/g, c =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
 async function atualizarBadgeUsuarios() {
   if (window.atualizarPendenciasUsuarios) return window.atualizarPendenciasUsuarios();
   const badge = document.getElementById('badge-usuarios');
@@ -700,15 +705,15 @@ async function _carregarMensagensAdmin(uid) {
       const respostaHtml = m.resposta_assinante
         ? `<div style="margin-top:6px;padding:6px 8px;background:#eff6ff;border-left:3px solid #3b82f6;border-radius:0 4px 4px 0;font-size:11px;color:#1e40af">
             <span style="font-weight:700;font-size:10px;display:block;margin-bottom:2px">💬 Resposta do assinante</span>
-            ${m.resposta_assinante}
+            ${_escDrawer(m.resposta_assinante)}
            </div>` : '';
       return `
         <div style="border:1px solid #e2e8f0;border-radius:6px;padding:8px 10px;margin-bottom:6px;background:#fff;font-size:12px">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px">
-            <strong style="color:#0A3D62;font-size:12px">${m.titulo || '—'}</strong>
+            <strong style="color:#0A3D62;font-size:12px">${_escDrawer(m.titulo || '—')}</strong>
             <div style="display:flex;gap:6px;align-items:center">${lidaLabel}<span style="color:#94a3b8;font-size:10px">${dataStr}</span></div>
           </div>
-          <div style="color:#475569;line-height:1.4">${m.descricao || ''}</div>
+          <div style="color:#475569;line-height:1.4">${_escDrawer(m.descricao)}</div>
           <div style="margin-top:4px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
             ${m.permite_resposta ? '<span style="font-size:10px;color:#0284c7;background:#e0f2fe;padding:1px 6px;border-radius:10px;font-weight:600">Permite resposta</span>' : '<span style="font-size:10px;color:#94a3b8">Sem resposta</span>'}
           </div>
@@ -837,7 +842,7 @@ async function _renderSolicitacoes() {
               ✅ Resposta da equipe · ${_fmtHora(s.data_resposta)}
             </div>
             <div style="font-size:12px;color:#334155;line-height:1.4;white-space:pre-wrap">
-              ${s.resposta}
+              ${_escDrawer(s.resposta)}
             </div>
           </div>`;
       }
@@ -916,7 +921,7 @@ async function _renderSolicitacoes() {
           <div style="display:flex;justify-content:space-between;align-items:flex-start">
             <div style="min-width:0;flex:1">
               <div style="font-weight:700;font-size:13px">${s.tipo || '—'}</div>
-              <div style="font-size:12px;color:#64748b;margin-top:2px">${s.descricao || s.texto || '—'}</div>
+              <div style="font-size:12px;color:#64748b;margin-top:2px">${_escDrawer(s.descricao || s.texto || '—')}</div>
               <div style="font-size:11px;color:#94a3b8;margin-top:4px">📅 ${_fmtHora(s.data_solicitacao)}</div>
             </div>
             <div style="margin-left:8px;flex-shrink:0">${_stBadge(status)}</div>
