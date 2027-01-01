@@ -85,8 +85,8 @@
         position: relative;
         overflow: hidden;
         width: 100%;
-        /* FIX 3: touch-action none — controle de scroll feito via JS */
-        touch-action: none;
+        /* Rolagem vertical nativa; o gesto horizontal é tratado no JS */
+        touch-action: pan-y;
       }
 
       #fb-trilho {

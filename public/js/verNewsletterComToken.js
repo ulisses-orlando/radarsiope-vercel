@@ -369,7 +369,7 @@ function _set(id, txt) {
 
 // ─── Toggle modo rápido / completo ────────────────────────────────────────────
 
-function trocarModo(modo) {
+function trocarModo(modo, lembrar = false) {
   const rapido = document.getElementById('modo-rapido');
   const completo = document.getElementById('modo-completo');
   const btnR = document.getElementById('btn-rapido');
@@ -392,7 +392,8 @@ function trocarModo(modo) {
       setTimeout(() => window._flipbook.construirFlipbook(), 50);
     }
   }
-  sessionStorage.setItem('rs_modo_leitura', modo);
+  // Só a escolha feita no botão é lembrada entre visitas
+  if (lembrar) localStorage.setItem('rs_modo_leitura', modo);
 }
 
 // ─── Registro de clique (fire & forget) ──────────────────────────────────────
@@ -2133,7 +2134,7 @@ async function _tentarModoAssinante(dadosSessao) {
     };
 
     renderHeader(newsletter, destinatario);
-    const modoPadrao = sessionStorage.getItem('rs_modo_leitura') || acesso.modoPadrao;
+    const modoPadrao = localStorage.getItem('rs_modo_leitura') || acesso.modoPadrao;
     trocarModo(modoPadrao);
     renderModoRapido(newsletter, acesso);
     await renderModoCompleto(newsletter, dados, segmento, acesso);
@@ -2183,7 +2184,7 @@ function _exibirAppSemEdicao(destinatario, assinaturaId) {
   set('hd-data', '');
   document.title = 'Radar SIOPE';
 
-  ['rs-toggle-modo', 'modo-rapido', 'modo-completo', 'secao-midia',
+  ['rs-titulo-edicao', 'rs-toggle-modo', 'modo-rapido', 'modo-completo', 'secao-midia',
     'secao-faq', 'rs-banner-recente', 'rs-watermark', 'rs-cta-wrap'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.style.display = 'none';
@@ -2782,7 +2783,7 @@ async function VerNewsletterComToken() {
     // 11. Render (header + conteúdo primeiro para UX)
     renderHeader(newsletter, destinatario);
 
-    const modoPadrao = sessionStorage.getItem('rs_modo_leitura') || acesso.modoPadrao;
+    const modoPadrao = localStorage.getItem('rs_modo_leitura') || acesso.modoPadrao;
     trocarModo(modoPadrao);
 
     renderModoRapido(newsletter, acesso);
@@ -3005,6 +3006,13 @@ window._abrirRelatorioConformidade = function () {
 };
 // ─── Expõe para inline handlers ──────────────────────────────────────────────
 window.trocarModo = trocarModo;
+
+// Altura do cabeçalho, usada para fixar o seletor logo abaixo dele
+const cabecalho = document.querySelector('.rs-header');
+if (cabecalho) {
+  new ResizeObserver(() => document.documentElement.style
+    .setProperty('--rs-header-h', `${cabecalho.offsetHeight}px`)).observe(cabecalho);
+}
 window.toggleFaq = toggleFaq;
 
 // ══════════════════════════════════════════════════════════════════════════
@@ -3295,7 +3303,12 @@ async function navegarParaEdicao(edicaoId) {
 
     // Limpar inline styles que possam ter sido aplicados pelo modo alerta
     // (el.style.display = 'none' tem prioridade sobre classes CSS como .visivel)
-    ['rs-toggle-modo', 'rs-banner-recente', 'rs-watermark',
+    // Remove as páginas do flipbook da edição anterior
+    window._flipbook?.desativarFlipbook();
+    const conteudoAnterior = document.getElementById('conteudo-newsletter');
+    if (conteudoAnterior) conteudoAnterior.innerHTML = '';
+
+    ['rs-titulo-edicao', 'rs-toggle-modo', 'rs-banner-recente', 'rs-watermark',
       'rs-cta-wrap', 'modo-rapido', 'modo-completo'].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.style.display = '';
@@ -3303,10 +3316,11 @@ async function navegarParaEdicao(edicaoId) {
 
     // Limpar e re-renderizar
     renderHeader(newsletter, destinatario);
-    const modoPadrao = sessionStorage.getItem('rs_modo_leitura') || acesso.modoPadrao;
+    const modoPadrao = localStorage.getItem('rs_modo_leitura') || acesso.modoPadrao;
     trocarModo(modoPadrao);
     renderModoRapido(newsletter, acesso);
     await renderModoCompleto(newsletter, dados, segmento, acesso);
+    trocarModo(modoPadrao); // monta o flipbook já com o conteúdo novo
     renderMunicipio(destinatario, acesso, newsletter);
     renderMidia(newsletter, acesso);
     renderFAQ(newsletter, acesso);
