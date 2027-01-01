@@ -3413,7 +3413,53 @@ function _mostrarCTAConversao(motivo, horas) {
 }
 
 // ─── Notificação de edição mais recente ──────────────────────────────────────
+async function renderEdicoesAnteriores(newsletter) {
+  const secao = document.getElementById('rs-anteriores');
+  const lista = document.getElementById('rs-anteriores-lista');
+  if (!secao || !lista) return;
+  secao.style.display = 'none';
+  lista.replaceChildren();
+  if (!newsletter.tipo) return;
+
+  try {
+    const snap = await db.collection('newsletters')
+      .where('tipo', '==', newsletter.tipo)
+      .where('enviada', '==', true)
+      .orderBy('data_publicacao', 'desc')
+      .limit(30)
+      .get();
+
+    let dataAtivacao = null;
+    const sess = JSON.parse(localStorage.getItem('rs_pwa_session') || '{}');
+    if (sess.data_ativacao) dataAtivacao = new Date(sess.data_ativacao);
+    if (dataAtivacao && isNaN(dataAtivacao.getTime())) dataAtivacao = null;
+
+    const todas = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    const atual = todas.findIndex(e => e.id === newsletter.id);
+    const anteriores = todas.slice(atual + 1)
+      .filter(e => _edicaoLiberadaParaAssinante(e, dataAtivacao))
+      .slice(0, 3);
+    if (!anteriores.length) return;
+
+    anteriores.forEach(e => {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.style.cssText = 'display:block;width:100%;text-align:left;padding:14px 16px;border:0;' +
+        'border-top:1px solid var(--rs-borda,#e2e8f0);background:none;color:var(--rs-texto,#0f172a);' +
+        'font:600 14px system-ui,sans-serif;cursor:pointer';
+      item.textContent = `${e.numero ? `Edição ${e.numero} · ` : ''}${e.titulo || 'Sem título'}`;
+      item.onclick = async () => {
+        await navegarParaEdicao(e.id);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      };
+      lista.appendChild(item);
+    });
+    secao.style.display = '';
+  } catch (e) { /* lead ou assinante inativo: as regras negam a lista */ }
+}
+
 async function verificarEdicaoMaisRecente(newsletter) {
+  renderEdicoesAnteriores(newsletter);
   if (!newsletter.tipo) return;
   const tipoId = newsletter.tipo;
 

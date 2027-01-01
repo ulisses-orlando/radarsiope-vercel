@@ -259,6 +259,11 @@ function renderSecaoMunicipio({ container, blur, resumo, nomeMunicipio, uf }) {
           <span>${ESCALA}%+</span>
         </div>
 
+        <!-- Detalhes recolhidos (lead com bloqueio não vê o "Ver mais") -->
+        <details ${blur ? 'hidden' : ''}>
+        <summary style="cursor:pointer;text-align:center;padding:12px 0 2px;font-size:13px;
+                        font-weight:700;color:var(--rs-texto,#0A3D62)">Ver mais</summary>
+
         <!-- Grade financeira -->
         ${(vlrExigido || vlrAplicado || investAluno || saldoFundeb || resumo.fundeb_nao_utilizado) ? `
         <div style="margin-top:14px;display:grid;grid-template-columns:1fr 1fr;gap:8px">
@@ -292,6 +297,7 @@ function renderSecaoMunicipio({ container, blur, resumo, nomeMunicipio, uf }) {
           ⏰ Enviado com atraso
           ${resumo.data_envio ? `(${new Date(resumo.data_envio).toLocaleDateString('pt-BR')})` : ''}
         </div>` : ''}
+        </details>
       </div>
 
       <!-- Overlay CTA para leads -->
