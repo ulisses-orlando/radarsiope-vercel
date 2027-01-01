@@ -211,6 +211,50 @@
       }
       #rs-menu-overlay.open { display: block; }
 
+      /* ── Barra inferior ─────────────────────────────────────────────────── */
+      body.rs-tem-nav { --rs-nav-h: calc(62px + env(safe-area-inset-bottom, 0px)); padding-bottom: var(--rs-nav-h); }
+      #rs-nav-bar {
+        position: fixed; left: 0; right: 0; bottom: 0; z-index: 590;
+        display: flex; height: var(--rs-nav-h); box-sizing: border-box;
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+        background: var(--rs-card, #fff); border-top: 1px solid var(--rs-borda, #e2e8f0);
+      }
+      #rs-nav .rs-tab {
+        flex: 1; position: relative; border: 0; border-radius: 0; background: none; padding: 0;
+        display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+        color: var(--rs-muted, #64748b); font: 700 11px system-ui, sans-serif; cursor: pointer;
+      }
+      #rs-nav .rs-tab span:first-child { font-size: 20px; }
+      #rs-nav .rs-tab.open, #rs-nav #rs-nav-inicio { color: var(--rs-texto, #0f172a); }
+      #rs-nav .rs-tab .rs-menu-item-badge, #rs-nav .rs-tab .rs-menu-item-tag {
+        position: absolute; top: 4px; left: calc(50% + 6px);
+      }
+      body #rs-menu-dropdown {
+        position: fixed; top: auto; left: 0; right: 0; bottom: var(--rs-nav-h);
+        z-index: 585; max-height: 70dvh; overflow-y: auto; padding: 16px; gap: 10px;
+        background: var(--rs-card, #fff); border-radius: 24px 24px 0 0; visibility: hidden;
+      }
+      body #rs-menu-dropdown.open { visibility: visible; }
+      #rs-nav .rs-menu-item {
+        background: var(--rs-bg, #f2f4f7) !important; color: var(--rs-texto, #0f172a);
+        box-shadow: none; flex-shrink: 0;
+      }
+      #rs-nav #rs-menu-overlay { z-index: 580; background: rgba(0,0,0,.4); }
+
+      /* Sininho do Sentinela */
+      #rs-menu-alertas.rs-sino {
+        position: relative; width: 44px; height: 44px; border-radius: 10px; cursor: pointer;
+        border: 1px solid rgba(255,255,255,.2); background: rgba(255,255,255,.12); font-size: 20px;
+      }
+      #rs-menu-alertas.rs-sino .rs-menu-item-badge { position: absolute; top: -5px; right: -5px; }
+
+      /* Elementos que já ocupavam o rodapé */
+      body.rs-tem-nav #rs-chat-fab { bottom: calc(var(--rs-nav-h) + 12px); }
+      body.rs-tem-nav #fb-nav { bottom: var(--rs-nav-h); }
+      body.rs-tem-nav #fb-swipe-hint { bottom: calc(var(--rs-nav-h) + 70px); }
+      body.rs-tem-nav .rs-theme-bar { display: none; }
+      body.rs-tem-nav.rs-temas-abertos .rs-theme-bar { display: flex; bottom: calc(var(--rs-nav-h) + 12px); }
+
       /* Temas */
       [data-theme="exito"]      #rs-menu-btn { border-color: rgba(34,197,94,.3); }
       [data-theme="aurora"]     #rs-menu-btn { border-color: rgba(167,139,250,.3); }
@@ -270,57 +314,47 @@
       }
     }
 
-    // 4. Renderiza o HTML
+    // 4. Renderiza o HTML: sininho no cabeçalho, barra e "Mais" no body
     wrap.innerHTML = `
-      <button id="rs-menu-btn" type="button" aria-label="Central" aria-expanded="false">
-        <div class="rs-ham">
-          <span></span><span></span><span></span>
-        </div>
-        Central
-        <div id="rs-menu-total-badge" style="display:none">0</div>
+      <button class="rs-sino" id="rs-menu-alertas" type="button" aria-label="Sentinela">
+        🔔<span class="rs-menu-item-badge" id="rs-menu-badge-alertas" style="display:none">0</span>
       </button>
-      <div id="rs-menu-dropdown" role="menu">
-        <button class="rs-menu-item" id="rs-menu-trilha"
-          style="background:#0A3D62" role="menuitem">
-          <span class="rs-menu-item-icon">🗺️</span>
-          <span class="rs-menu-item-label">${isAssinante ? 'Minha Trilha' : 'Trilha'}</span>
-        </button>
-        <button class="rs-menu-item" id="rs-menu-alertas"
-          style="background:#1e4d78" role="menuitem">
-          <span class="rs-menu-item-icon">🔔</span>
-          <span class="rs-menu-item-label">Sentinela</span>
-          <span class="rs-menu-item-badge" id="rs-menu-badge-alertas" style="display:none">0</span>
-        </button>
-        <button class="rs-menu-item" id="rs-menu-calendario"
-          style="background:#164e63" role="menuitem">
-          <span class="rs-menu-item-icon">📅</span>
-          <span class="rs-menu-item-label">Calendário</span>
-        </button>
-        <button class="rs-menu-item" id="rs-menu-fale"
-          style="background:#0e6a82" role="menuitem">
-          <span class="rs-menu-item-icon">💬</span>
-          <span class="rs-menu-item-label">Ações</span>
+    `;
+
+    document.getElementById('rs-nav')?.remove();
+    const nav = document.createElement('div');
+    nav.id = 'rs-nav';
+    document.body.appendChild(nav);
+    document.body.classList.add('rs-tem-nav');
+
+    nav.innerHTML = `
+      <nav id="rs-nav-bar" aria-label="Navegação principal">
+        <button class="rs-tab" id="rs-nav-inicio" type="button"><span>🏠</span>Início</button>
+        <button class="rs-tab" id="rs-menu-trilha" type="button"><span>🗺️</span>Trilha</button>
+        <button class="rs-tab" id="rs-menu-relatorios" type="button"><span>📊</span>Relatórios</button>
+        <button class="rs-tab" id="rs-menu-fale" type="button"><span>💬</span>Ações
           <span class="rs-menu-item-badge verde" id="rs-menu-badge-fc" style="display:none">0</span>
         </button>
-        <button class="rs-menu-item" id="rs-menu-relatorios"
-          style="background:#7c2d12" role="menuitem">
-          <span class="rs-menu-item-icon">📊</span>
-          <span class="rs-menu-item-label">Relatórios</span>
+        <button class="rs-tab" id="rs-menu-btn" type="button" aria-expanded="false"><span>☰</span>Mais
+          ${isAssinante && academiaHabilitada && academiaStatus !== 'membro' ? '<span class="rs-menu-item-tag">novo</span>' : ''}
+        </button>
+      </nav>
+      <div id="rs-menu-dropdown" role="menu">
+        ${isAssinante ? `
+        <button class="rs-menu-item" id="rs-menu-area" role="menuitem">
+          <span class="rs-menu-item-icon">👤</span><span class="rs-menu-item-label">Minha Área</span>
+        </button>` : ''}
+        <button class="rs-menu-item" id="rs-menu-calendario" role="menuitem">
+          <span class="rs-menu-item-icon">📅</span><span class="rs-menu-item-label">Calendário</span>
         </button>
         ${isAssinante ? `
-        <button class="rs-menu-item" id="rs-menu-desempenho"
-          style="background:#0f6b52" role="menuitem">
-          <span class="rs-menu-item-icon">🧠</span>
-          <span class="rs-menu-item-label">Meu Desempenho</span>
+        <button class="rs-menu-item" id="rs-menu-desempenho" role="menuitem">
+          <span class="rs-menu-item-icon">🧠</span><span class="rs-menu-item-label">Meu Desempenho</span>
         </button>` : ''}
         ${academiaMenuHtml}
-        ${isAssinante ? `
-        <button class="rs-menu-item" id="rs-menu-area"
-          style="background:#5b21b6" role="menuitem">
-          <span class="rs-menu-item-icon">👤</span>
-          <span class="rs-menu-item-label">Minha Área</span>
-          <span class="rs-menu-item-tag">assinante</span>
-        </button>` : ''}
+        <button class="rs-menu-item" id="rs-menu-temas" role="menuitem">
+          <span class="rs-menu-item-icon">🎨</span><span class="rs-menu-item-label">Temas</span>
+        </button>
       </div>
       <div id="rs-menu-overlay"></div>
     `;
@@ -335,6 +369,24 @@
 
     document.getElementById('rs-menu-overlay')
       ?.addEventListener('click', _fecharMenu);
+
+    document.getElementById('rs-nav-inicio')
+      ?.addEventListener('click', () => {
+        _fecharMenu();
+        document.body.classList.remove('rs-temas-abertos');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+
+    document.getElementById('rs-menu-temas')
+      ?.addEventListener('click', () => {
+        _fecharMenu();
+        document.body.classList.toggle('rs-temas-abertos');
+      });
+
+    document.querySelector('.rs-theme-bar')
+      ?.addEventListener('click', e => {
+        if (e.target.closest('button')) document.body.classList.remove('rs-temas-abertos');
+      });
 
     // 🗺️ Trilha — assinante (com validação de sessão) ou vitrine para leads
     document.getElementById('rs-menu-trilha')
