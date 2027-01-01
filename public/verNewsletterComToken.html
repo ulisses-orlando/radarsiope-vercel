@@ -205,11 +205,27 @@
     /* ── Cabeçalho compacto e seletor fixo ───────────────────────────────── */
     .rs-header { padding: 10px 16px; }
     .rs-header .rs-header-top { margin-bottom: 2px; padding-right: 0; flex-wrap: nowrap; }
-    #rs-titulo-edicao { padding: 12px 14px; }
-    #rs-titulo-edicao .rs-header-meta { display: flex; gap: 8px; color: var(--rs-muted); }
-    #rs-titulo-edicao .rs-header-titulo { color: var(--rs-texto); }
+    .rs-header .rs-header-top { align-items: center; gap: 12px; }
+    #rs-titulo-edicao { flex: 1; min-width: 0; text-align: center; }
+    #rs-titulo-edicao .rs-header-meta { display: flex; justify-content: center; gap: 8px; text-align: center; }
+    #rs-titulo-edicao .rs-header-titulo { margin: 0; font-size: 15px; line-height: 1.3; }
+    @media (max-width: 600px) {
+      .rs-header .rs-header-top { flex-wrap: wrap; justify-content: space-between; }
+      #rs-titulo-edicao { order: 3; flex-basis: 100%; text-align: left; }
+      #rs-titulo-edicao .rs-header-meta { justify-content: flex-start; }
+    }
     #rs-toggle-modo { position: sticky; top: var(--rs-header-h, 80px); z-index: 95; }
-    #rs-banner-recente { top: calc(var(--rs-header-h, 80px) + 54px) !important; }
+    .rs-header { padding: 8px 16px; }
+    .rs-header .rs-header-top { margin-bottom: 0; }
+    .rs-header #hd-saudacao {
+      flex: 0 1 auto; max-width: 30%; min-width: 0;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .rs-header #rs-menu-wrap { flex-shrink: 0; }
+    @media (max-width: 600px) {
+      .rs-header #hd-saudacao { flex: 1 1 0; max-width: none; }
+    }
+    #rs-banner-recente { position: relative !important; top: 0 !important; }
 
     /* ── Seções ─────────────────────────────────────────────────────────── */
     .rs-section {
@@ -2127,10 +2143,20 @@
             <small>radarsiope.com.br</small>
           </div>
         </div>
+        <div id="hd-saudacao" class="rs-header-saudacao" style="margin:0"></div>
+
+        <!-- Número e título da edição -->
+        <div id="rs-titulo-edicao">
+          <div class="rs-header-meta">
+            <span id="hd-edicao">Edição —</span>
+            <span id="hd-data">—</span>
+          </div>
+          <div id="hd-titulo" class="rs-header-titulo">Radar SIOPE</div>
+        </div>
+
         <!-- Sininho (injetado pelo menuApp.js) -->
         <div id="rs-menu-wrap"></div>
       </div>
-      <div id="hd-saudacao" class="rs-header-saudacao" style="margin:0"></div>
     </header>
 
     <!-- Banner de edição mais recente (sticky, logo abaixo do header) -->
@@ -2170,15 +2196,6 @@
       <!-- vitrine dinamica de graficos -->
       <div id="municipio-vitrine"></div>
 
-    </section>
-
-    <!-- TÍTULO DA EDIÇÃO -->
-    <section class="rs-section" id="rs-titulo-edicao">
-      <div class="rs-header-meta">
-        <span id="hd-edicao">Edição —</span>
-        <span id="hd-data">—</span>
-      </div>
-      <div id="hd-titulo" class="rs-header-titulo">Radar SIOPE</div>
     </section>
 
     <!-- TOGGLE MODO -->
