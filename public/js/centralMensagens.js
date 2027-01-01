@@ -7,7 +7,7 @@
   'use strict';
 
   const STORAGE_KEY = 'rs_alertas_lidos';
-  const LIMITE = 20;
+  const LIMITE = 50; // os registros de mensagens são descartados no filtro
 
   // Rótulos amigáveis por tipo de alerta
   const TIPO_LABEL = {
@@ -240,7 +240,17 @@
     const body = document.getElementById('rs-alertas-body');
 
     // Lead (com ou sem pro temporário): exibe card explicativo, bloqueia acesso
-    if (window._leadAcessoProTemp === true || window._radarUser?.segmento !== 'assinante') {
+    const ehAssinante = window._radarUser?.segmento === 'assinante';
+    const temFeature = !!window._radarUser?.features?.alertas_prioritarios;
+
+    if (window._leadAcessoProTemp === true || !ehAssinante || !temFeature) {
+      // Assinante sem a feature: zera o sino depois que ele abre
+      if (ehAssinante) {
+        window.db?.collection('alertas_disparados')
+          .orderBy('disparado_em', 'desc').limit(LIMITE).get()
+          .then(s => _marcarTodosLidos(s.docs.map(d => ({ id: d.id }))))
+          .catch(() => { });
+      }
       body.innerHTML = `
       <div style="display:flex;flex-direction:column;align-items:center;gap:14px;padding:32px 16px;text-align:center;">
         <span style="font-size:40px;">🔔</span>
@@ -251,7 +261,7 @@
           Monitore automaticamente os prazos e obrigações do FUNDEB, SIOPE e CACS-Fundeb
           do seu município. Receba alertas antes que os vencimentos cheguem.
         </p>
-        <button onclick="if(typeof _solicitarUpgrade==='function')_solicitarUpgrade('sentinela',false)"
+        <button onclick="if(typeof _solicitarUpgrade==='function')_solicitarUpgrade('sentinela',${ehAssinante})"
           style="margin-top:8px;padding:11px 24px;background:#0e7490;color:#fff;border:none;
                  border-radius:8px;font-size:13px;font-weight:700;cursor:pointer;
                  font-family:'Syne',system-ui,sans-serif;">
@@ -352,6 +362,9 @@
   // ── Filtro de relevância ──────────────────────────────────────────────────
   function _alertaRelevanteParaUsuario(alerta, user) {
     if (!user) return true; // sem usuário, mostra tudo
+
+    // Histórico de mensagens do admin não é alerta do Sentinela
+    if (['appmsg', 'whatsapp'].includes(alerta.canal)) return false;
 
     const seg = user.segmento || 'lead'; // 'assinante' ou 'lead'
 
