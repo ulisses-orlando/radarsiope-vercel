@@ -202,6 +202,15 @@
       margin-top: 2px;
     }
 
+    /* ── Cabeçalho compacto e seletor fixo ───────────────────────────────── */
+    .rs-header { padding: 10px 16px; }
+    .rs-header .rs-header-top { margin-bottom: 2px; padding-right: 0; flex-wrap: nowrap; }
+    #rs-titulo-edicao { padding: 12px 14px; }
+    #rs-titulo-edicao .rs-header-meta { display: flex; gap: 8px; color: var(--rs-muted); }
+    #rs-titulo-edicao .rs-header-titulo { color: var(--rs-texto); }
+    #rs-toggle-modo { position: sticky; top: var(--rs-header-h, 80px); z-index: 95; }
+    #rs-banner-recente { top: calc(var(--rs-header-h, 80px) + 54px) !important; }
+
     /* ── Seções ─────────────────────────────────────────────────────────── */
     .rs-section {
       background: var(--rs-card);
@@ -2118,22 +2127,10 @@
             <small>radarsiope.com.br</small>
           </div>
         </div>
-        <!-- Edição + data -->
-        <div class="rs-header-meta">
-          <div id="hd-edicao">Edição —</div>
-          <div id="hd-data">—</div>
-        </div>
-      </div>
-
-      <!-- Título da edição -->
-      <div id="hd-titulo" class="rs-header-titulo">Radar SIOPE</div>
-
-      <!-- Linha: saudação + hamburger menu -->
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px">
-        <div id="hd-saudacao" class="rs-header-saudacao" style="margin:0"></div>
-        <!-- Hamburger menu (injetado pelo menuApp.js) -->
+        <!-- Sininho (injetado pelo menuApp.js) -->
         <div id="rs-menu-wrap"></div>
       </div>
+      <div id="hd-saudacao" class="rs-header-saudacao" style="margin:0"></div>
     </header>
 
     <!-- Banner de edição mais recente (sticky, logo abaixo do header) -->
@@ -2175,12 +2172,21 @@
 
     </section>
 
+    <!-- TÍTULO DA EDIÇÃO -->
+    <section class="rs-section" id="rs-titulo-edicao">
+      <div class="rs-header-meta">
+        <span id="hd-edicao">Edição —</span>
+        <span id="hd-data">—</span>
+      </div>
+      <div id="hd-titulo" class="rs-header-titulo">Radar SIOPE</div>
+    </section>
+
     <!-- TOGGLE MODO -->
     <div class="rs-toggle" id="rs-toggle-modo">
-      <button id="btn-rapido" class="ativo" onclick="trocarModo('rapido')">
+      <button id="btn-rapido" class="ativo" onclick="trocarModo('rapido', true)">
         ⚡ Modo Rápido
       </button>
-      <button id="btn-completo" onclick="trocarModo('completo')">
+      <button id="btn-completo" onclick="trocarModo('completo', true)">
         📖 Leitura Completa
       </button>
     </div>
