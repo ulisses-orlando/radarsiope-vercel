@@ -177,6 +177,11 @@ window.listarNewslettersDisponiveis = listarNewslettersDisponiveis;
 
 // ─── Visualizar HTML da newsletter ───────────────────────────────────────────
 
+function _escEnvio(v) {
+    return String(v ?? '').replace(/[&<>"']/g, c =>
+        ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
 async function visualizarNewsletterHtml(newsletterId) {
     const snap = await db.collection('newsletters').doc(newsletterId).get();
     if (!snap.exists) return mostrarMensagem('Newsletter não encontrada.');
@@ -388,11 +393,11 @@ async function buscarLeadsFiltrados() {
             linhas += `
                 <tr data-lead-id="${lead.id}">
                     <td><input type="checkbox" class="chk-lead-envio" ${statusEnvioLead !== 'enviado' ? 'checked' : ''} /></td>
-                    <td>${lead.nome || ''}</td>
-                    <td>${lead.email || ''}</td>
-                    <td>${lead.perfil || ''}</td>
-                    <td>${interesses}</td>
-                    <td>${lead.status || ''}</td>
+                    <td>${_escEnvio(lead.nome)}</td>
+                    <td>${_escEnvio(lead.email)}</td>
+                    <td>${_escEnvio(lead.perfil)}</td>
+                    <td>${_escEnvio(interesses)}</td>
+                    <td>${_escEnvio(lead.status)}</td>
                     <td>${badgeEnvio}</td>
                 </tr>`;
         }
@@ -512,12 +517,12 @@ async function listarUsuariosComAssinaturas(newsletterId) {
         linhas += `
             <tr data-usuario-id="${usuarioId}"
                 data-assinatura-id="${assinaturaId}"
-                data-perfil="${usuario.tipo_perfil || ''}"
+                data-perfil="${_escEnvio(usuario.tipo_perfil)}"
                 data-status-envio="${statusEn}">
                 <td><input type="checkbox" class="chk-usuario-envio" ${statusEn !== 'enviado' ? 'checked' : ''} /></td>
-                <td>${usuario.nome || ''}</td>
-                <td>${usuario.tipo_perfil || ''}</td>
-                <td>${usuario.email || ''}</td>
+                <td>${_escEnvio(usuario.nome)}</td>
+                <td>${_escEnvio(usuario.tipo_perfil)}</td>
+                <td>${_escEnvio(usuario.email)}</td>
                 <td>${assinatura.status}</td>
                 <td>${badgeEnvio}</td>
             </tr>`;
@@ -639,9 +644,9 @@ async function gerarPreviaEnvio() {
 
         row.innerHTML = `
             <td><input type="checkbox" class="chk-envio-final" ${precisaEnviar ? 'checked' : ''} /></td>
-            <td>${nome}</td><td>${perfil}</td><td>${email}</td>
+            <td>${_escEnvio(nome)}</td><td>${_escEnvio(perfil)}</td><td>${_escEnvio(email)}</td>
             <td>${window.newsletterSelecionada.titulo || ''}</td>
-            <td>${interesses}</td>
+            <td>${_escEnvio(interesses)}</td>
             <td class="col-compativel">${compativel ? '✅' : '❌'}</td>
             <td class="col-enviado">${statusTexto}</td>`;
 
@@ -761,9 +766,9 @@ async function gerarPreviaEnvioUsuarios() {
 
         tr.innerHTML = `
             <td><input type="checkbox" class="chk-envio-final" ${precisaEnviar ? 'checked' : ''} /></td>
-            <td>${u.nome}</td><td>${u.perfil}</td><td>${u.email}</td>
+            <td>${_escEnvio(u.nome)}</td><td>${_escEnvio(u.perfil)}</td><td>${_escEnvio(u.email)}</td>
             <td>${tituloNL}</td>
-            <td>${interessesMap[key] || '-'}</td>
+            <td>${_escEnvio(interessesMap[key] || '-')}</td>
             <td>${compativel ? '✅ Sim' : '❌ Não'}</td>
             <td class="col-enviado">${statusTexto}</td>`;
 
@@ -1568,9 +1573,9 @@ async function verDestinatariosLoteUnificado(loteId) {
                 : (mapaEnvioLead[String(d.id)] || 'nao-enviado');
             linhas += `
                 <tr>
-                    <td>${d.nome || '-'}</td>
-                    <td>${d.email || '-'}</td>
-                    <td>${d.tipo || (d.assinaturaId ? 'usuario' : 'lead')}</td>
+                    <td>${_escEnvio(d.nome || '-')}</td>
+                    <td>${_escEnvio(d.email || '-')}</td>
+                    <td>${_escEnvio(d.tipo || (d.assinaturaId ? 'usuario' : 'lead'))}</td>
                     <td>${statusEnvio}</td>
                 </tr>`;
         });
@@ -1676,8 +1681,8 @@ async function carregarRelatorioEnvios() {
         const dt = e.data_envio ? new Date(e.data_envio).toLocaleString('pt-BR') : '-';
         return `
             <tr>
-                <td>${lead.nome || '-'}</td>
-                <td>${lead.email || '-'}</td>
+                <td>${_escEnvio(lead.nome || '-')}</td>
+                <td>${_escEnvio(lead.email || '-')}</td>
                 <td>${nlsMap[e.newsletter_id] || e.newsletter_id}</td>
                 <td>${dt}</td>
                 <td>${e.status || '-'}</td>
@@ -1717,11 +1722,11 @@ async function listarDescadastramentos() {
             ? new Date(lead.descadastrado_em).toLocaleDateString('pt-BR')
             : '-';
         return `<tr>
-            <td>${lead.nome || ''}</td>
-            <td>${lead.email || ''}</td>
+            <td>${_escEnvio(lead.nome)}</td>
+            <td>${_escEnvio(lead.email)}</td>
             <td>-</td>
             <td>${dt}</td>
-            <td>${lead.motivo_descadastro || '<em>Não informado</em>'}</td>
+            <td>${lead.motivo_descadastro ? _escEnvio(lead.motivo_descadastro) : '<em>Não informado</em>'}</td>
         </tr>`;
     }).join('');
 

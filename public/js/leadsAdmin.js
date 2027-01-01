@@ -93,15 +93,15 @@ async function carregarLeads(resetar = false) {
 
       linhas += `
         <tr class="${destaque}${!respondida && temMensagem ? ' tr-pendente' : ''}">
-          <td>${d.nome || ""}</td>
-          <td>${d.email || ""}</td>
-          <td>${d.telefone || ""}</td>
-          <td>${d.perfil || "-"}</td>
-          <td style="font-size:11px">${interesses}</td>
+          <td>${_escAdmin(d.nome)}</td>
+          <td>${_escAdmin(d.email)}</td>
+          <td>${_escAdmin(d.telefone)}</td>
+          <td>${_escAdmin(d.perfil || "-")}</td>
+          <td style="font-size:11px">${_escAdmin(interesses)}</td>
           <td style="font-size:11px">${dataFmt}</td>
-          <td>${formatarPreferencia(d.preferencia_contato)}</td>
+          <td>${_escAdmin(formatarPreferencia(d.preferencia_contato))}</td>
           <td>${celMensagem}</td>
-          <td style="font-size:11px">${d.nome_municipio || ""}${d.cod_uf ? ` / ${d.cod_uf}` : ""}</td>
+          <td style="font-size:11px">${_escAdmin(d.nome_municipio)}${d.cod_uf ? ` / ${_escAdmin(d.cod_uf)}` : ""}</td>
           <td>
             <select onchange="atualizarStatusLeadSupabase('${d.id}', this.value)">
               ${["Novo", "Em contato", "Negociando", "Convertido", "Descartado", "Trial enviado", "Trial esgotado", "Trial com falha"].map(op =>
@@ -111,9 +111,9 @@ async function carregarLeads(resetar = false) {
           </td>
           <td style="white-space:nowrap">
             <span class="icon-btn" title="Mensagens"
-              onclick="abrirModalMensagensLead(this)" data-lead-id="${d.id}" data-lead-nome="${(d.nome || '').replace(/"/g, '&quot;')}">💬</span>
+              onclick="abrirModalMensagensLead(this)" data-lead-id="${d.id}" data-lead-nome="${_escAdmin(d.nome)}">💬</span>
             <span class="icon-btn" title="Prorrogar acesso"
-              onclick="abrirModalProrrogarAcesso('${d.id}', '${(d.nome || '').replace(/'/g, "\\'")}')">⏰</span>
+              onclick="abrirModalProrrogarAcesso('${d.id}', decodeURIComponent('${_argAdmin(d.nome)}'))">⏰</span>
           </td>
         </tr>`;
     }
@@ -196,6 +196,11 @@ async function verificarPendenciasLeads() {
 }
 
 // Envia por e-mail a resposta da equipe ao lead. Retorna { ok, erro }.
+// Argumento de texto dentro de onclick
+function _argAdmin(v) {
+  return encodeURIComponent(String(v ?? '')).replace(/'/g, '%27');
+}
+
 // Escapa texto de origem externa antes de inserir em innerHTML
 function _escAdmin(s) {
   return String(s ?? '')
@@ -297,14 +302,14 @@ async function carregarFeedbacksNewsletters() {
               <div style="display:flex;align-items:flex-start;gap:10px;padding:8px 0;
                 border-bottom:1px dashed #e2e8f0;${idx === feedbacks.length - 1 ? 'border:none' : ''}">
                 <div style="flex:1">
-                  <div style="font-size:12px;color:#555;line-height:1.5">${f.texto}</div>
+                  <div style="font-size:12px;color:#555;line-height:1.5">${_escAdmin(f.texto)}</div>
                   <div style="font-size:10px;color:#aaa;margin-top:3px">
                     ${f.segmento || "—"} · ${f.plano || "—"} ·
                     ${f.ts ? new Date(f.ts).toLocaleString("pt-BR") : ""}
                   </div>
                   ${f.respondido
               ? `<div style="font-size:11px;color:#22c55e;margin-top:3px">
-                        ✅ Tratado: ${f.nota_interna || ""}</div>`
+                        ✅ Tratado: ${_escAdmin(f.nota_interna)}</div>`
               : ""}
                 </div>
                 ${!f.respondido
@@ -555,10 +560,10 @@ async function abrirModalHistorico(leadId) {
       <div style="border-bottom:1px solid #eee;padding:10px 0">
         <div style="display:flex;justify-content:space-between;align-items:center">
           <strong style="font-size:13px">${dataFmt}</strong>
-          <span style="font-size:11px;color:#888">${d.responsavel || "—"}</span>
+          <span style="font-size:11px;color:#888">${_escAdmin(d.responsavel || "—")}</span>
         </div>
         <div style="font-size:12px;color:#666;margin:2px 0">
-          Tipo: <strong>${d.tipo || "—"}</strong>
+          Tipo: <strong>${_escAdmin(d.tipo || "—")}</strong>
         </div>
         <div style="
           background:${destaque ? '#e6f7ff' : '#f9f9f9'};
@@ -860,7 +865,8 @@ async function abrirModalVincularLead(leadId) {
       const usuarioId = usuariosSnap.docs[0].id;
 
       conteudo.innerHTML = `
-        <p>🔗 Lead: <strong>${lead.nome}</strong> — ${email}</p>
+          <li><strong>Nome:</strong> ${usuario.nome}</li>
+          <li><strong>Perfil:</strong> ${usuario.tipo_perfil}</li>
         <hr>
         <p>👤 Usuário encontrado:</p>
         <ul>
@@ -884,10 +890,11 @@ async function abrirModalVincularLead(leadId) {
 
 
       conteudo.innerHTML = `
-        <p>🔗 Lead: <strong>${lead.nome}</strong> — ${email}</p>
+          <li><strong>Nome:</strong> ${usuario.nome}</li>
+          <li><strong>Perfil:</strong> ${usuario.tipo_perfil}</li>
         <hr>
         <p>⚠️ Nenhum usuário encontrado com este e-mail.</p>
-        <button onclick='abrirModalCriarUsuario(${dadosIniciais}, "${leadId}")'>🆕 Criar novo usuário com dados do lead</button>
+        <button onclick='abrirModalCriarUsuario(${_escAdmin(dadosIniciais)}, "${leadId}")'>🆕 Criar novo usuário com dados do lead</button>
       `;
     }
   } catch (err) {
