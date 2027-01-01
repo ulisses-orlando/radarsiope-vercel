@@ -222,9 +222,11 @@
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
     .rs-header #rs-menu-wrap { flex-shrink: 0; }
-    @media (max-width: 600px) {
-      .rs-header #hd-saudacao { flex: 1 1 0; max-width: none; }
-    }
+    /* Linha 1: logo, saudação e sino. Linha 2: edição e título */
+    .rs-header .rs-header-top { flex-wrap: wrap; justify-content: space-between; row-gap: 6px; }
+    .rs-header #hd-saudacao { flex: 1 1 0; max-width: none; }
+    #rs-titulo-edicao { order: 3; flex-basis: 100%; text-align: left; }
+    #rs-titulo-edicao .rs-header-meta { justify-content: flex-start; text-align: left; }
     #rs-banner-recente { position: relative !important; top: 0 !important; }
 
     /* ── Seções ─────────────────────────────────────────────────────────── */
