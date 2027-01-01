@@ -326,6 +326,8 @@
       <button class="rs-sino" id="rs-menu-alertas" type="button" aria-label="Sentinela">
         🔔<span class="rs-menu-item-badge" id="rs-menu-badge-alertas" style="display:none">0</span>
       </button>
+      <!-- Contador de origem, preenchido pelo centralMensagens.js -->
+      <span hidden><span id="rs-alertas-badge" style="display:none">0</span></span>
     `;
 
     document.getElementById('rs-nav')?.remove();
@@ -557,9 +559,9 @@
   }
 
   // ── Badges ────────────────────────────────────────────────────────────────
-  function _atualizarBadges() {
-    // Alertas — lê do badge da central
-    window._rsAlertasBadgeAtualizar?.();
+  async function _atualizarBadges() {
+    // Alertas — espera a consulta terminar antes de copiar o número
+    await window._rsAlertasBadgeAtualizar?.();
     // Fale Conosco — lê do badge do fc
     window._rsFcBadgeAtualizar?.();
     // Após breve delay, lê os valores e atualiza o total
