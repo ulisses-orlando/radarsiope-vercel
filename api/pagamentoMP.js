@@ -1494,7 +1494,7 @@ async function _gerarLinkAcessoTrial(sb, leadId) {
 async function _handleCapturaLead(req, res) {
   try {
     const b = req.body || {};
-    const nome = String(b.nome || '').trim().slice(0, 120);
+    const nome = String(b.nome || '').replace(/[<>]/g, '').trim().slice(0, 120);
     const email = String(b.email || '').trim().toLowerCase().slice(0, 160);
     const telefone = String(b.telefone || '').trim().slice(0, 20);
     const perfil = String(b.perfil || '');
