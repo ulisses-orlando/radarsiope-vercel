@@ -229,6 +229,8 @@
       #rs-nav .rs-tab .rs-menu-item-badge, #rs-nav .rs-tab .rs-menu-item-tag {
         position: absolute; top: 4px; left: calc(50% + 6px);
       }
+      /* Produto ainda não lançado: sem selo "novo" na barra e no Mais */
+      #rs-nav .rs-menu-item-tag { display: none; }
       body #rs-menu-dropdown {
         position: fixed; top: auto; left: 0; right: 0; bottom: var(--rs-nav-h);
         z-index: 585; max-height: 70dvh; overflow-y: auto; padding: 16px; gap: 10px;
@@ -240,6 +242,11 @@
         box-shadow: none; flex-shrink: 0;
       }
       #rs-nav #rs-menu-overlay { z-index: 580; background: rgba(0,0,0,.4); }
+
+      /* Selo "novo": fora da barra; no Mais, junto do nome do item */
+      #rs-nav .rs-tab .rs-menu-item-tag { display: none; }
+      #rs-nav #rs-menu-dropdown .rs-menu-item-label { flex: 0 1 auto; }
+      #rs-nav #rs-menu-dropdown .rs-menu-item-tag { display: inline-block; margin-left: 8px; }
 
       /* Sininho do Sentinela */
       #rs-menu-alertas.rs-sino {
